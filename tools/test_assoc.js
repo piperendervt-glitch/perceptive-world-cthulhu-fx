@@ -123,6 +123,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const sideDark = pxAt(c2x, 140, Math.min(222, e2 + 3)) < pxAt(c2x, 140, Math.max(2, e2 - 12)) - 8;
   chk('深度2で押し出し側面の暗部が物体下に存在', sideDark, `edge=${e2}`);
   T.zout(); await sleep(400);
+  // 調査済みスポットの採取が減光されない（薄いシルエット化の再発防止）
+  T.cards.delete('2:1'); S.used.add('2');
+  const sc2 = T.mkCard('2', 1).getContext('2d');
+  let mx = 0; { const d = sc2.getImageData(96, 60, 64, 80).data;
+    for (let i2 = 0; i2 < d.length; i2 += 4) mx = Math.max(mx, d[i2] * .3 + d[i2+1] * .6 + d[i2+2] * .1); }
+  chk('調査済みスポットのシーンにも明部がある（減光採取なし）', mx > 150, `最大輝度${mx.toFixed(0)}`);
+  // ツリー未登録スポット（玄関'4'）もズーム可能・語なし・上限1
+  const [s4x, s4y] = findSpot('4');
+  T.setPos(s4x - 1, s4y); await sleep(200);
+  const nWords = A.found.length;
+  T.zin(); await sleep(500);
+  chk('未登録スポットもズーム可能（祭壇等の同型）', A.focus === '4' && A.depth === 1);
+  chk('未登録スポットでは語は増えない', A.found.length === nWords);
+  T.zin(); await sleep(100);
+  chk('未登録スポットの上限は1', A.depth === 1);
+  T.zout(); await sleep(300);
   // デバッグボタンは左側へ移動済み（右上のしょうてん窓と被らない）
   const fb = w.document.getElementById('fxBtn');
   chk('FXボタンが左側にある', fb && fb.style.left === '3%' && fb.style.right === 'auto');

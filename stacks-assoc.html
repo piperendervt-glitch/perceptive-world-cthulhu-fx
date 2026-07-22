@@ -1487,7 +1487,7 @@ function _zoomableSpot() {
   const p = S.player;
   for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
     const t = (S.map.m[p.y + dy] || [])[p.x + dx];
-    if (t && ASSOC_TREE.spots[t] && SPOT[t] && SPOT[t].map === S.mapKey) return { id: t, x: p.x + dx, y: p.y + dy };
+    if (t && SPOT[t] && SPOT[t].map === S.mapKey) return { id: t, x: p.x + dx, y: p.y + dy };
   }
   return null;
 }
@@ -1506,7 +1506,7 @@ function _zoomIn() {
   ASSOC.depth++;
   ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 7;
   // 語の発見（この深度に語があり未発見なら。敵にはない）
-  const w = ASSOC.focus === '@foe' ? null : (ASSOC_TREE.spots[ASSOC.focus].words || {})[ASSOC.depth];
+  const w = ASSOC.focus === '@foe' ? null : ((ASSOC_TREE.spots[ASSOC.focus] || {}).words || {})[ASSOC.depth];
   if (w && !ASSOC.found.includes(w)) {
     ASSOC.found.push(w);
     ASSOC.note = '「' + w + '」を見つけた';
@@ -1600,7 +1600,12 @@ function _makeScene(id, depth) {
   if (_cardCache.has(key)) return _cardCache.get(key);
   // 1) 素材採取: タイル本来の描画をcv左上で一度実行し16x16を吸い出す
   //    （直後にシーンが全面を覆うため画面には見えない）
+  // 調査済みスポットは減光描画されるため、採取の間だけ未調査状態に戻す
+  // （注視は「よく見る」行為であり、実物の見た目は調査の前後で変わらないはず）
+  const _wasUsed = S.used.has(id);
+  if (_wasUsed) S.used.delete(id);
   drawTile(id, 0, 0, 0);
+  if (_wasUsed) S.used.add(id);
   const src = document.createElement('canvas'); src.width = 16; src.height = 16;
   const sg = src.getContext('2d'); sg.drawImage(cv, 0, 0, 16, 16, 0, 0, 16, 16);
   const px16 = sg.getImageData(0, 0, 16, 16).data;
@@ -1683,7 +1688,7 @@ function _makeScene(id, depth) {
   const nw2 = q.measureText(SPOT[id].name).width + 16;
   q.fillStyle = 'rgba(8,6,3,.6)'; q.fillRect(128 - nw2 / 2, NY - 10, nw2, 14);
   q.fillStyle = 'rgba(255,232,160,.9)'; q.fillText(SPOT[id].name, 128, NY + 1);
-  const w = (ASSOC_TREE.spots[id].words || {})[depth];
+  const w = ((ASSOC_TREE.spots[id] || {}).words || {})[depth];
   if (w) {
     q.font = 'bold 15px DotGothic16, monospace';
     const tw = q.measureText(w).width + 22;

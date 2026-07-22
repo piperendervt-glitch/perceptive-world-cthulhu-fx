@@ -107,6 +107,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('深度1と深度2でシーンが異なる（寄るほど描き直される）', ndiff > 100, ndiff + '点');
   // DoFオーバーライド: 注視中は広帯、非注視は null
   chk('注視中はDoF広帯オーバーライド', (() => { const o = T.dof(); return o && o.band >= 100; })());
+  // レイアウト帯の非重複: 名札[nameY-10, nameY+4] / 通知[noteY-10, noteY+4] / 刻印語[wordY, wordY+22]
+  const U = w.__T.S && T.ASSOC ? T.ASSOC.ui : null;
+  chk('メッセージ帯が重ならない（名札<通知<刻印語<下端パネル余白）',
+    U && (U.nameY + 4 < U.noteY - 10) && (U.noteY + 4 < U.wordY) && (U.wordY + 22 <= 196),
+    U ? `name${U.nameY} note${U.noteY} word${U.wordY}` : 'no ui');
+  // 疑似3D押し出し: 深度2では物体シルエットの右下に暗色の側面が積層される
+  // → 物体下端のすぐ右下の画素が、深度1より暗い（押し出し影が存在）
+  const pxAt = (ctx2, x, y) => { const d = ctx2.getImageData(x, y, 1, 1).data; return d[0] * .3 + d[1] * .6 + d[2] * .1; };
+  const c1x = T.mkCard('1', 1).getContext('2d'), c2x = T.mkCard('1', 2).getContext('2d');
+  // 走査: 中央列を下から上へ見て「物体色→床色」に切り替わる境界のすぐ下+右を比較
+  const findEdge = (ctx2) => { let prev = pxAt(ctx2, 128, 220);
+    for (let y = 219; y > 60; y--) { const v = pxAt(ctx2, 128, y); if (Math.abs(v - prev) > 18) return y + 1; prev = v; } return 200; };
+  const e2 = findEdge(c2x);
+  const sideDark = pxAt(c2x, 140, Math.min(222, e2 + 3)) < pxAt(c2x, 140, Math.max(2, e2 - 12)) - 8;
+  chk('深度2で押し出し側面の暗部が物体下に存在', sideDark, `edge=${e2}`);
   T.zout(); await sleep(400);
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));

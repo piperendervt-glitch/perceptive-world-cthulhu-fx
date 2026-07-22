@@ -1411,6 +1411,9 @@ const ASSOC = {
   ripples: [],                                // {x,y,t0,mapKey}
   batchEvery: 1800,                           // 30秒 @60fps
   lastBatch: 0, note: '',
+  // 画面レイアウト定数（キャンバス座標）。帯が重ならないよう縦に住み分ける:
+  //   HUD(DOM,上端) / 名札 y4-26 / 通知 y36-52 / シーン本体 / 刻印語 y168-190 / 発見語(DOM,下端)
+  ui: { nameY: 16, noteY: 40, wordY: 168 },
 };
 
 // --- 連想ミニツリー（ハードコード・Demo 0用） --------------------------------
@@ -1444,7 +1447,7 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   const panel = document.createElement('div');
   panel.id = 'wordsPanel'; panel.className = 'win';
   panel.style.cssText = 'position:absolute;left:3%;bottom:4%;z-index:6;display:block;'
-    + 'max-width:44%;font-size:clamp(9px,2.4vmin,13px);padding:6px 10px;';
+    + 'max-width:52%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(9px,2.4vmin,13px);padding:6px 10px;';
   panel.innerHTML = '<span style="color:#ffd97a">発見語</span> <span id="wordsList">—</span>';
   document.getElementById('screen').appendChild(panel);
 })();
@@ -1455,7 +1458,11 @@ function _assocUI() {
     n.textContent = ASSOC.depth + '/' + cap;
   } else n.textContent = '0';
   const wl = document.getElementById('wordsList');
-  wl.textContent = ASSOC.found.length ? ASSOC.found.join('・') : '—';
+  if (!ASSOC.found.length) wl.textContent = '—';
+  else {
+    const tail = ASSOC.found.slice(-3).join('・');
+    wl.textContent = (ASSOC.found.length > 3 ? '(' + ASSOC.found.length + ') …' : '') + tail;
+  }
   document.getElementById('zoomIn').disabled = !_zoomableSpot() && !ASSOC.focus ? true : (ASSOC.focus && ASSOC.depth >= 1 + (ASSOC.lod[ASSOC.focus] || 0));
   document.getElementById('zoomOut').disabled = ASSOC.depth <= 0;
 }
@@ -1590,16 +1597,59 @@ function _makeScene(id, depth) {
   const fim = fg.createImageData(n, n); fim.data.set(fine); fg.putImageData(fim, 0, 0);
   const cell = Math.max(1, Math.round(16 * K / n));        // 細ドット1個の画面上サイズ
   const x0 = Math.round(128 - (n * cell) / 2), y0 = Math.round(104 - (n * cell) / 2);
+  // シード乱数（傷・埃・ヘアライン共通。スポットid×深度で決定論）
+  let rs = (id.charCodeAt(0) * 2654435761 + depth * 97) >>> 0;
+  const rnd = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
+  // 物体マスク: 床(左上画素)と有意に異なる画素を「物」とみなす
+  const bg0 = fine[0], bg1 = fine[1], bg2 = fine[2];
+  const isObj = i => Math.abs(fine[i] - bg0) + Math.abs(fine[i + 1] - bg1) + Math.abs(fine[i + 2] - bg2) > 40;
+  // 3a) 疑似3D押し出し（深度2+）: シルエットを暗色で右下へ積層 → 厚みと前面が生まれる
+  if (depth >= 2) {
+    const sil = document.createElement('canvas'); sil.width = n; sil.height = n;
+    const sg2 = sil.getContext('2d');
+    const sim = sg2.createImageData(n, n);
+    for (let i = 0; i < fine.length; i += 4) if (isObj(i) && fine[i + 3] > 0) {
+      sim.data[i] = fine[i] * .42 | 0; sim.data[i + 1] = fine[i + 1] * .36 | 0;
+      sim.data[i + 2] = fine[i + 2] * .3 | 0; sim.data[i + 3] = 255;
+    }
+    sg2.putImageData(sim, 0, 0);
+    const off = Math.max(1, Math.round(cell * .7)), EXT = 4;
+    for (let j = EXT; j >= 1; j--) {
+      q.globalAlpha = .5 + .12 * (EXT - j);
+      q.drawImage(sil, 0, 0, n, n, x0 + j * off, y0 + j * off, n * cell, n * cell);
+    }
+    q.globalAlpha = 1;
+  }
   q.drawImage(fcv, 0, 0, n, n, x0, y0, n * cell, n * cell);
   //    輪郭陰影（細グリッド精度）＋物体全体の上下ライトグラデーション
   _contourShade(q, fine, n, x0, y0, cell);
+  // 3b) 表面の細かい傷（深度2+）: 物体マスク内に「溝の影＋反射光」の対を刻む
+  if (depth >= 2) {
+    for (let i = 0; i < 30; i++) {
+      const gx = (rnd() * n) | 0, gy = (rnd() * n) | 0;
+      if (!isObj((gy * n + gx) * 4)) continue;
+      const sx2 = x0 + gx * cell + rnd() * cell, sy2 = y0 + gy * cell + rnd() * cell;
+      const len = 4 + rnd() * 12, ang = (rnd() - .5) * .9 + (rnd() < .3 ? 1.57 : 0);
+      const ex2 = sx2 + Math.cos(ang) * len, ey2 = sy2 + Math.sin(ang) * len;
+      q.strokeStyle = 'rgba(20,12,6,.28)'; q.lineWidth = 1;
+      q.beginPath(); q.moveTo(sx2, sy2); q.lineTo(ex2, ey2); q.stroke();
+      q.strokeStyle = 'rgba(255,246,220,.16)';
+      q.beginPath(); q.moveTo(sx2, sy2 + 1); q.lineTo(ex2, ey2 + 1); q.stroke();
+    }
+    // 縁の欠け: 境界画素にランダムな小さな欠損影
+    for (let i = 0; i < 8; i++) {
+      const gx = 1 + (rnd() * (n - 2)) | 0, gy = 1 + (rnd() * (n - 2)) | 0;
+      const i4 = (gy * n + gx) * 4;
+      if (!isObj(i4) || isObj(((gy - 1) * n + gx) * 4)) continue;   // 上端の縁のみ
+      q.fillStyle = 'rgba(15,10,5,.35)';
+      q.fillRect(x0 + gx * cell, y0 + gy * cell, cell, Math.max(1, cell >> 1));
+    }
+  }
   q.save(); q.globalCompositeOperation = 'soft-light';
   const lg = q.createLinearGradient(0, 0, 0, 224);
   lg.addColorStop(0, 'rgba(255,240,210,.5)'); lg.addColorStop(1, 'rgba(20,16,10,.5)');
   q.fillStyle = lg; q.fillRect(0, 0, 256, 224); q.restore();
   // 4) 素材面のヘアライン（木目/石目）と埃 — 画面全域・シード決定論
-  let rs = (id.charCodeAt(0) * 2654435761 + depth * 97) >>> 0;
-  const rnd = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
   for (let i = 0; i < 34; i++) {
     const yy = rnd() * 224, dx = rnd() * 40 - 20;
     q.strokeStyle = rnd() < .5 ? 'rgba(0,0,0,.08)' : 'rgba(255,235,200,.055)';
@@ -1607,17 +1657,19 @@ function _makeScene(id, depth) {
   }
   for (let i = 0; i < 18; i++) { q.fillStyle = 'rgba(255,240,210,' + (.05 + rnd() * .08).toFixed(3) + ')'; q.fillRect(rnd() * 256 | 0, rnd() * 224 | 0, 1, 1); }
   // 5) 名札（上）と深度の語（下・刻印）。ポスト処理でブルームが乗る前提の金色
+  const NY = ASSOC.ui.nameY, WY = ASSOC.ui.wordY;
   q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
-  q.fillStyle = 'rgba(8,6,3,.6)'; q.fillRect(88, 8, 80, 14);
-  q.fillStyle = 'rgba(255,232,160,.9)'; q.fillText(SPOT[id].name, 128, 19);
+  const nw2 = q.measureText(SPOT[id].name).width + 16;
+  q.fillStyle = 'rgba(8,6,3,.6)'; q.fillRect(128 - nw2 / 2, NY - 10, nw2, 14);
+  q.fillStyle = 'rgba(255,232,160,.9)'; q.fillText(SPOT[id].name, 128, NY + 1);
   const w = (ASSOC_TREE.spots[id].words || {})[depth];
   if (w) {
     q.font = 'bold 15px DotGothic16, monospace';
     const tw = q.measureText(w).width + 22;
-    q.fillStyle = 'rgba(8,6,3,.82)'; q.fillRect(128 - tw / 2, 192, tw, 22);
-    q.strokeStyle = 'rgba(200,168,74,.9)'; q.strokeRect(128 - tw / 2 + .5, 192.5, tw - 1, 21);
-    q.fillStyle = 'rgba(30,20,6,.9)'; q.fillText(w, 129, 208.5);
-    q.fillStyle = '#ffe8a0'; q.fillText(w, 128, 208);
+    q.fillStyle = 'rgba(8,6,3,.82)'; q.fillRect(128 - tw / 2, WY, tw, 22);
+    q.strokeStyle = 'rgba(200,168,74,.9)'; q.strokeRect(128 - tw / 2 + .5, WY + .5, tw - 1, 21);
+    q.fillStyle = 'rgba(30,20,6,.9)'; q.fillText(w, 129, WY + 16.5);
+    q.fillStyle = '#ffe8a0'; q.fillText(w, 128, WY + 16);
   }
   _cardCache.set(key, c);
   return c;
@@ -1688,9 +1740,10 @@ globalThis.FX_PREPOST = function () {
   if (ASSOC.note && now - (ASSOC.noteT || 0) < 260) {
     g.save();
     const na = Math.min(1, (260 - (now - ASSOC.noteT)) / 60);
+    const TY = ASSOC.ui.noteY;
     g.font = '9px DotGothic16, monospace'; g.textAlign = 'center';
-    g.fillStyle = 'rgba(6,8,16,' + (0.8 * na).toFixed(2) + ')'; g.fillRect(28, 18, 200, 14);
-    g.fillStyle = 'rgba(255,232,160,' + na.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, 28);
+    g.fillStyle = 'rgba(6,8,16,' + (0.8 * na).toFixed(2) + ')'; g.fillRect(28, TY - 10, 200, 14);
+    g.fillStyle = 'rgba(255,232,160,' + na.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, TY + 1);
     g.restore();
   } else if (ASSOC.note && now - ASSOC.noteT >= 260) ASSOC.note = '';
 };

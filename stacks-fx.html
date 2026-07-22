@@ -994,7 +994,16 @@ function loop() {
 //       draw() の後段に「光・霧・塵・ブルーム・グレーディング」を重ねる。
 //       参照: Hyper Light Drifter / REPLACED 系の「低解像度ドット＋現代的ポスト処理」。
 //       Vキー / FXボタンで ON/OFF 切替（比較用）。
-const FX = { on: true };
+const FX = { on: true, tune: {
+  flickSpd: .04,    // ランプ明滅の速度（旧 .21 → 約1/5。ゆっくり呼吸する程度）
+  flickAmp: .025,   // ランプ明滅の振れ幅（旧 .065）
+  spotSpd:  .03,    // スポット明滅の速度（旧 .16）
+  spotAmp:  .05,    // スポット明滅の振れ幅（旧 .16）
+  glowAlpha:.5,     // グローの強さ（旧 .8。眩しさを抑制）
+  spotCore: .55,    // 未調査スポットの光量（旧 .7）
+  bloomAlpha:.18,   // ブルームの強さ（旧 .26）
+  dustSpd:  .02,    // 塵の瞬き速度（旧 .07）
+} };
 
 // --- 元関数の退避と差し替え -------------------------------------------------
 const _lampOrig = lampLight;                       // 旧・単純ビネットは FX OFF 時のみ使用
@@ -1054,7 +1063,8 @@ function _fxLights() {
   const out = [], p = S.player;
   const pcx = Math.round(p.fx) - Math.round(S.cam.x) + 8, pcy = Math.round(p.fy) - Math.round(S.cam.y) + 8;
   const base = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 78 : 66);
-  const fl = .94 + .045 * Math.sin(S.tick * .21) + .02 * Math.sin(S.tick * .57 + 2);
+  const T = FX.tune;
+  const fl = .97 + T.flickAmp * Math.sin(S.tick * T.flickSpd) + (T.flickAmp * .4) * Math.sin(S.tick * T.flickSpd * 2.7 + 2);
   out.push({ x: pcx, y: pcy, r: base * fl, warm: 1, core: .95 });
   const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
   const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
@@ -1066,8 +1076,8 @@ function _fxLights() {
     if (t === 'S' || t === 'T') { out.push({ x: sx, y: sy, r: 26, warm: 0, core: .35 }); continue; }
     if (!SPOT[t]) continue;
     const done = S.used.has(t);
-    const f2 = .84 + .16 * Math.sin(S.tick * .16 + tx * 3.1 + ty * 1.7);
-    out.push({ x: sx, y: sy, r: (done ? 20 : 36) * f2, warm: 1, core: done ? .3 : .7 });
+    const f2 = (1 - T.spotAmp) + T.spotAmp * Math.sin(S.tick * T.spotSpd + tx * 3.1 + ty * 1.7);
+    out.push({ x: sx, y: sy, r: (done ? 20 : 36) * f2, warm: 1, core: done ? .3 : T.spotCore });
   }
   return out;
 }
@@ -1088,7 +1098,7 @@ function _fxWorld() {
     if (d.y < 0) d.y += 224; else if (d.y > 224) d.y -= 224;
     let a = 0;
     for (const l of L) { const dx = d.x - l.x, dy = d.y - l.y, dd = dx * dx + dy * dy; if (dd < l.r * l.r) a = Math.max(a, (1 - Math.sqrt(dd) / l.r) * .55); }
-    if (a > 0.02) { g.globalAlpha = a * (.5 + .5 * Math.sin(S.tick * .07 + d.ph * 5)); g.fillStyle = '#ffe9c0'; g.fillRect(d.x | 0, d.y | 0, 1, 1); }
+    if (a > 0.02) { g.globalAlpha = a * (.65 + .35 * Math.sin(S.tick * FX.tune.dustSpd + d.ph * 5)); g.fillStyle = '#ffe9c0'; g.fillRect(d.x | 0, d.y | 0, 1, 1); }
   }
   g.restore();
   // ライトマップ: 青い闇の環境光に暖色光を加算 → 本画面へ乗算合成
@@ -1111,7 +1121,7 @@ function _fxWorld() {
     gr.addColorStop(0, c + (.5 * l.core) + ')'); gr.addColorStop(1, c + '0)');
     _Gg.fillStyle = gr; _Gg.beginPath(); _Gg.arc(l.x, l.y, rr, 0, 7); _Gg.fill();
   }
-  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = .8;
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = FX.tune.glowAlpha;
   try { g.filter = 'blur(3px)'; } catch (e) { }
   g.drawImage(_Gcv, 0, 0); g.filter = 'none'; g.restore();
   // 霧: 速度の異なる2層をスクリーン合成でスクロール
@@ -1127,12 +1137,12 @@ function _fxPost() {
   _Tg.clearRect(0, 0, 256, 224);
   try { _Tg.filter = 'blur(2.2px) saturate(1.35) brightness(1.12)'; } catch (e) { }
   _Tg.drawImage(cv, 0, 0); _Tg.filter = 'none';
-  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = .26; g.drawImage(_Tcv, 0, 0); g.restore();
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = FX.tune.bloomAlpha; g.drawImage(_Tcv, 0, 0); g.restore();
   // SAN連動の色収差: 正気度が下がるほど世界の輪郭がずれる
   const sm = sanMax(), sr = Math.max(0, Math.min(1, sm > 0 ? S.san / sm : 0));
   if (sr < .7) {
     const k = (0.7 - sr) * 2.2;
-    g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = Math.min(.14, .05 * k + .02 * Math.sin(S.tick * .3));
+    g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = Math.min(.14, .05 * k + .02 * Math.sin(S.tick * .06));
     g.drawImage(cv, 1, 0); g.drawImage(cv, -1, 0);
     g.restore();
   }

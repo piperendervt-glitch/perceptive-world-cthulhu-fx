@@ -12,6 +12,7 @@ const noop = () => {};
 const ctx = new Proxy({}, {
   get: (t, p) => {
     if (p === 'createLinearGradient' || p === 'createRadialGradient') return () => ({ addColorStop: noop });
+    if (p === 'createImageData') return (w2, h2) => ({ data: new Uint8ClampedArray(w2 * h2 * 4), width: w2, height: h2 });
     return noop;
   }, set: () => true,
 });

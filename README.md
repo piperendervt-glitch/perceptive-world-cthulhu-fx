@@ -23,10 +23,22 @@
 
 ## FX版（実験）— ドット絵×動的ライティング
 
-`stacks-fx.html` … シナリオ3の **FX版**。ゲーム本体には手を入れず、`draw()` の後段に
-動的ライトマップ・グロー・霧・塵・ブルーム・SAN連動色収差・グレーディングを重ねる非侵襲パッチ。
-**Vキー / 右上のFXボタンで ON/OFF 切替**（従来描画とのA/B比較用）。
-設計は [`docs/FX_DESIGN.md`](docs/FX_DESIGN.md)、注入コードの原本は `tools/fx_module.js`。
+ゲーム本体には手を入れず、`draw()` の後段に動的ライトマップ・投影影・グロー・霧・塵・
+ブルーム・チルトシフト・SAN連動色収差等を重ねる非侵襲パッチ。**Vキー/FXボタンで
+OFF→ライト→+影→全部 の4段階切替、Bキー/DoFボタンで被写界深度のみ切替**。
+
+| | ファイル | アダプタ |
+|---|---|---|
+| シナリオ3 閉架書庫の夜 | `stacks-fx.html` | `tools/fx_adapter_stacks.js` |
+| シナリオ2 霧笛の鳴る町 | `cthulhu-fx.html` | `tools/fx_adapter_foghorn.js`（灯台の回転灯・窓明かり・敵の赤い眼・潮の燐光） |
+
+共通コアは `tools/fx_core.js`、ビルドは `python3 tools/build_fx.py all`。
+設計・検証記録・調整履歴は [`docs/FX_DESIGN.md`](docs/FX_DESIGN.md)。
+
+**FXテスト**（要 `npm i jsdom canvas`）:
+`node tools/test_stacks.js stacks-fx.html`（ロジック43項目）／
+`node tools/test_fx.js`（描画15+項目・低SANスイープ negative test）／
+`node tools/test_fx_foghorn.js`（foghorn版）
 
 > 派生元: 本リポジトリは [`perceptive-world-cthulhu`](https://github.com/piperendervt-glitch/perceptive-world-cthulhu) の複製に FX層を追加したものです。
 

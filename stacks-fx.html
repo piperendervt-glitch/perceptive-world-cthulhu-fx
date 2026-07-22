@@ -989,6 +989,41 @@ function loop() {
   draw();
   requestAnimationFrame(loop);
 }
+// ============================== FXアダプタ: シナリオ3「閉架書庫の夜」 =========
+// コア(fx_core.js)が参照するシナリオ固有フック。他シナリオはこのファイルだけ差し替える。
+const FXA = {
+  // 環境光（青い闇）
+  ambient: () => 'rgb(18,22,46)',
+  // 影を落とすタイル: # 壁 / b 書架 / 9 帳簿棚 / 4 柱時計 / 8 陳列ケース / B 黒い机 / A 金庫
+  isOcc: (t) => t === '#' || t === 'b' || t === '9' || t === '4' || t === '8' || t === 'B' || t === 'A',
+  // 光源収集。先頭要素がプレイヤー光（影のキャスター）
+  lights() {
+    const out = [], p = S.player, T = FX.tune;
+    const pcx = Math.round(p.fx) - Math.round(S.cam.x) + 8, pcy = Math.round(p.fy) - Math.round(S.cam.y) + 8;
+    const base = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 78 : 66);
+    const fl = .97 + T.flickAmp * Math.sin(S.tick * T.flickSpd) + (T.flickAmp * .4) * Math.sin(S.tick * T.flickSpd * 2.7 + 2);
+    out.push({ x: pcx, y: pcy, r: base * fl, col: '255,214,150', core: .95 });
+    const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+    const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+    for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+      const tx = x0 + i, ty = y0 + j;
+      if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+      const t = S.map.m[ty][tx];
+      const sx = tx * TILE - cx + 8, sy = ty * TILE - cy + 8;
+      if (t === 'S' || t === 'T') { out.push({ x: sx, y: sy, r: 26, col: '150,190,255', core: .35 }); continue; }
+      if (!SPOT[t]) continue;
+      const done = S.used.has(t);
+      const f2 = (1 - T.spotAmp) + T.spotAmp * Math.sin(S.tick * T.spotSpd + tx * 3.1 + ty * 1.7);
+      out.push({ x: sx, y: sy, r: (done ? 20 : 36) * f2, col: '255,214,150', core: done ? .3 : T.spotCore });
+    }
+    return out;
+  },
+  // 正気度比（1=健全）。SAN連動色収差に使う
+  sanRatio: () => { const m = sanMax(); return Math.max(0, Math.min(1, m > 0 ? S.san / m : 0)); },
+  // 床バリエーション: ラップ対象の関数名（存在しない場合は null）
+  floorFn: 'floor',
+};
+
 // ============================== FX層（動的ライティング＋投影影＋ポストプロセス） =====
 // 方針: ゲーム本体の描画（256x224・手続きドット絵）には手を入れず、
 //       draw() の後段に「光・影・霧・塵・ブルーム・グレーディング」を重ねる。
@@ -1018,11 +1053,14 @@ const FX = { mode: 3, get on() { return this.mode > 0; }, tune: {
 } };
 
 // --- 元関数の退避と差し替え -------------------------------------------------
-const _lampOrig = lampLight;                       // 旧・単純ビネットは FX OFF 時のみ使用
-lampLight = function () { if (!FX.on) _lampOrig(); };
+// 旧・単純ビネット（存在するシナリオのみ）: FX OFF 時のみ元の挙動に戻す
+const _lampOrig = (typeof lampLight === 'function') ? lampLight : null;
+if (_lampOrig) lampLight = function () { if (!FX.on) _lampOrig(); };
 
-const _floorOrig = floor;                          // 床: タイル座標シードの染み・木目ゆらぎ
-floor = function (x, y) {
+// 床バリエーション: アダプタ指定の床関数をラップ（タイル座標シードの染み・木目ゆらぎ）
+if (FXA.floorFn && typeof globalThis !== 'undefined') { /* 関数バインディングはeval不可のため下で直接ラップ */ }
+const _floorOrig = (FXA.floorFn === 'floor' && typeof floor === 'function') ? floor : null;
+if (_floorOrig) floor = function (x, y) {
   _floorOrig(x, y);
   if (!FX.on) return;
   const tx = Math.round((x + Math.round(S.cam.x)) / TILE), ty = Math.round((y + Math.round(S.cam.y)) / TILE);
@@ -1087,32 +1125,8 @@ for (let i = 0; i < 52; i++) _DUST.push({
   ph: Math.random() * 6.28,
 });
 
-// --- 遮蔽タイル（影を落とすもの） ---------------------------------------------
-// # 壁 / b 書架 / 9 帳簿棚 / 4 柱時計 / 8 陳列ケース / B 黒い机 / A 金庫
-const _OCC = new Set(['#', 'b', '9', '4', '8', 'B', 'A']);
-
-// --- 光源の収集 --------------------------------------------------------------
-function _fxLights() {
-  const out = [], p = S.player, T = FX.tune;
-  const pcx = Math.round(p.fx) - Math.round(S.cam.x) + 8, pcy = Math.round(p.fy) - Math.round(S.cam.y) + 8;
-  const base = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 78 : 66);
-  const fl = .97 + T.flickAmp * Math.sin(S.tick * T.flickSpd) + (T.flickAmp * .4) * Math.sin(S.tick * T.flickSpd * 2.7 + 2);
-  out.push({ x: pcx, y: pcy, r: base * fl, warm: 1, core: .95, caster: true });
-  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
-  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
-  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
-    const tx = x0 + i, ty = y0 + j;
-    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
-    const t = S.map.m[ty][tx];
-    const sx = tx * TILE - cx + 8, sy = ty * TILE - cy + 8;
-    if (t === 'S' || t === 'T') { out.push({ x: sx, y: sy, r: 26, warm: 0, core: .35 }); continue; }
-    if (!SPOT[t]) continue;
-    const done = S.used.has(t);
-    const f2 = (1 - T.spotAmp) + T.spotAmp * Math.sin(S.tick * T.spotSpd + tx * 3.1 + ty * 1.7);
-    out.push({ x: sx, y: sy, r: (done ? 20 : 36) * f2, warm: 1, core: done ? .3 : T.spotCore });
-  }
-  return out;
-}
+// --- 光源・遮蔽はアダプタ(FXA)が定義 -----------------------------------------
+const _fxLights = () => FXA.lights();
 
 // --- 投影影: プレイヤー光から遮蔽タイルの「裏側の辺」を遠方へ射影 ---------------
 function _castShadows(lx, ly, r) {
@@ -1124,7 +1138,7 @@ function _castShadows(lx, ly, r) {
   for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
     const tx = x0 + i, ty = y0 + j;
     if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
-    if (!_OCC.has(S.map.m[ty][tx])) continue;
+    if (!FXA.isOcc(S.map.m[ty][tx])) continue;
     const sx = tx * TILE - cx, sy = ty * TILE - cy;
     const dx = sx + 8 - lx, dy = sy + 8 - ly;
     if (dx * dx + dy * dy > RR) continue;                       // 光の届かない遮蔽物は無視
@@ -1154,7 +1168,7 @@ function _rimLight(lx, ly, r) {
   for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
     const tx = x0 + i, ty = y0 + j;
     if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
-    if (!_OCC.has(S.map.m[ty][tx])) continue;
+    if (!FXA.isOcc(S.map.m[ty][tx])) continue;
     const sx = tx * TILE - cx, sy = ty * TILE - cy;
     const E = [[sx, sy + .5, sx + 16, sy + .5, 0, -1], [sx + 15.5, sy, sx + 15.5, sy + 16, 1, 0],
                [sx, sy + 15.5, sx + 16, sy + 15.5, 0, 1], [sx + .5, sy, sx + .5, sy + 16, -1, 0]];
@@ -1213,13 +1227,13 @@ function _fxWorld() {
   }
   // ライトマップ: 青い闇の環境光 ＋ 影付きプレイヤー光 ＋ その他の小光源 → 乗算
   _Lg.globalCompositeOperation = 'source-over';
-  _Lg.fillStyle = 'rgb(18,22,46)'; _Lg.fillRect(0, 0, 256, 224);
+  _Lg.fillStyle = FXA.ambient(); _Lg.fillRect(0, 0, 256, 224);
   _Lg.globalCompositeOperation = 'lighter';
   _Lg.drawImage(_Pcv, 0, 0);
   for (let k = 1; k < L.length; k++) {
     const l = L[k];
     const gr = _Lg.createRadialGradient(l.x, l.y, l.r * .15, l.x, l.y, l.r);
-    const c = l.warm ? 'rgba(255,214,150,' : 'rgba(150,190,255,';
+    const c = 'rgba(' + (l.col || '255,214,150') + ',';
     gr.addColorStop(0, c + l.core + ')'); gr.addColorStop(.6, c + (l.core * .45) + ')'); gr.addColorStop(1, c + '0)');
     _Lg.fillStyle = gr; _Lg.beginPath(); _Lg.arc(l.x, l.y, l.r, 0, 7); _Lg.fill();
   }
@@ -1231,7 +1245,7 @@ function _fxWorld() {
     for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
       const tx = ax0 + i, ty = ay0 + j;
       if (tx < 0 || ty < 0 || tx >= S.map.W || ty + 1 >= S.map.H) continue;
-      if (!_OCC.has(S.map.m[ty][tx]) || _OCC.has(S.map.m[ty + 1][tx])) continue;
+      if (!FXA.isOcc(S.map.m[ty][tx]) || FXA.isOcc(S.map.m[ty + 1][tx])) continue;
       const sx = tx * TILE - acx, sy = (ty + 1) * TILE - acy;
       const gr = g.createLinearGradient(0, sy, 0, sy + 6);
       gr.addColorStop(0, 'rgba(60,60,72,' + T.aoAlpha + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)');
@@ -1246,7 +1260,7 @@ function _fxWorld() {
     for (const l of L) {
       const len = Math.min(l.r * .3, T.specLenMax), w2 = 2 + Math.min(l.r * .03, T.specWMax);
       const gr = g.createLinearGradient(0, l.y + 6, 0, l.y + 6 + len);
-      const c = l.warm ? 'rgba(255,214,150,' : 'rgba(150,190,255,';
+      const c = 'rgba(' + (l.col || '255,214,150') + ',';
       const a = T.specAlpha * l.core;
       gr.addColorStop(0, c + a + ')'); gr.addColorStop(1, c + '0)');
       g.fillStyle = gr;
@@ -1264,7 +1278,7 @@ function _fxWorld() {
   for (const l of L) {
     const rr = l.r * .55;
     const gr = _Gg.createRadialGradient(l.x, l.y, 0, l.x, l.y, rr);
-    const c = l.warm ? 'rgba(255,190,110,' : 'rgba(140,180,255,';
+    const c = 'rgba(' + (l.col || '255,190,110') + ',';
     gr.addColorStop(0, c + (.5 * l.core) + ')'); gr.addColorStop(1, c + '0)');
     _Gg.fillStyle = gr; _Gg.beginPath(); _Gg.arc(l.x, l.y, rr, 0, 7); _Gg.fill();
   }
@@ -1294,7 +1308,7 @@ function _fxPost() {
   _Tg.drawImage(cv, 0, 0); _Tg.filter = 'none';
   g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = T.bloomAlpha; g.drawImage(_Tcv, 0, 0); g.restore();
   // SAN連動の色収差: 正気度が下がるほど世界の輪郭がずれる（alpha は必ず 0 以上にクランプ）
-  const sm = sanMax(), sr = Math.max(0, Math.min(1, sm > 0 ? S.san / sm : 0));
+  const sr = FXA.sanRatio();
   if (sr < .7) {
     const k = (0.7 - sr) * 2.2;
     const a = Math.max(0, Math.min(.12, .04 * k * (.75 + .25 * Math.sin(S.tick * .05))));

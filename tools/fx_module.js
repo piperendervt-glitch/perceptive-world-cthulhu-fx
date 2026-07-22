@@ -1,17 +1,20 @@
-// ============================== FX層（動的ライティング＋ポストプロセス） =====
+// ============================== FX層（動的ライティング＋投影影＋ポストプロセス） =====
 // 方針: ゲーム本体の描画（256x224・手続きドット絵）には手を入れず、
-//       draw() の後段に「光・霧・塵・ブルーム・グレーディング」を重ねる。
-//       参照: Hyper Light Drifter / REPLACED 系の「低解像度ドット＋現代的ポスト処理」。
+//       draw() の後段に「光・影・霧・塵・ブルーム・グレーディング」を重ねる。
+//       v3: プレイヤーのランプを遮蔽光源化し、本棚・壁・什器から動的な投影影を落とす（疑似3D）。
 //       Vキー / FXボタンで ON/OFF 切替（比較用）。
 const FX = { on: true, tune: {
-  flickSpd: .04,    // ランプ明滅の速度（旧 .21 → 約1/5。ゆっくり呼吸する程度）
-  flickAmp: .025,   // ランプ明滅の振れ幅（旧 .065）
-  spotSpd:  .03,    // スポット明滅の速度（旧 .16）
-  spotAmp:  .05,    // スポット明滅の振れ幅（旧 .16）
-  glowAlpha:.5,     // グローの強さ（旧 .8。眩しさを抑制）
-  spotCore: .55,    // 未調査スポットの光量（旧 .7）
-  bloomAlpha:.18,   // ブルームの強さ（旧 .26）
-  dustSpd:  .02,    // 塵の瞬き速度（旧 .07）
+  flickSpd: .04,    // ランプ明滅の速度（周期 約3秒）
+  flickAmp: .025,   // ランプ明滅の振れ幅
+  spotSpd:  .03,    // スポット明滅の速度
+  spotAmp:  .05,    // スポット明滅の振れ幅
+  glowAlpha:.5,     // グローの強さ
+  spotCore: .55,    // 未調査スポットの光量
+  bloomAlpha:.18,   // ブルームの強さ
+  dustSpd:  .02,    // 塵の瞬き速度
+  shadowSoft: 1.5,  // 影のぼかし(px)。0で硬い影
+  shadowLeak: .85,  // 影がプレイヤー光を遮る率（1=完全遮断。少し漏らすと柔らかい）
+  rimAlpha: .3,     // 光を向いた面の縁光（リムライト）の強さ。0で無効
 } };
 
 // --- 元関数の退避と差し替え -------------------------------------------------
@@ -32,12 +35,14 @@ floor = function (x, y) {
 // --- オフスクリーンバッファ ---------------------------------------------------
 const _mkcv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const _Lcv = _mkcv(256, 224), _Lg = _Lcv.getContext('2d');   // ライトマップ(乗算)
+const _Pcv = _mkcv(256, 224), _Pg = _Pcv.getContext('2d');   // プレイヤー光（影マスク適用後）
+const _Scv = _mkcv(256, 224), _Sg = _Scv.getContext('2d');   // 投影影マスク
 const _Gcv = _mkcv(256, 224), _Gg = _Gcv.getContext('2d');   // グロー(加算)
 const _Tcv = _mkcv(256, 224), _Tg = _Tcv.getContext('2d');   // ブルーム作業用
 const _Ncv = _mkcv(256, 256), _Ng = _Ncv.getContext('2d');   // 霧ノイズ(タイル)
 const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグレイン
 
-// 霧: ソフト円ブロブの重ねで擬似バリューノイズを事前生成
+// 霧: ソフト円ブロブの重ねで擬似バリューノイズを事前生成（四辺ラップ）
 (function () {
   _Ng.fillStyle = '#000'; _Ng.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 240; i++) {
@@ -46,7 +51,6 @@ const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグ�
     const a = .05 + Math.random() * .08;
     gr.addColorStop(0, 'rgba(255,255,255,' + a + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     _Ng.fillStyle = gr; _Ng.beginPath(); _Ng.arc(x, y, r, 0, 7); _Ng.fill();
-    // 端でも継ぎ目が出にくいようラップ複写
     if (x < 40) { _Ng.beginPath(); _Ng.arc(x + 256, y, r, 0, 7); _Ng.fill(); }
     if (y < 40) { _Ng.beginPath(); _Ng.arc(x, y + 256, r, 0, 7); _Ng.fill(); }
     if (x > 216) { _Ng.beginPath(); _Ng.arc(x - 256, y, r, 0, 7); _Ng.fill(); }
@@ -68,15 +72,17 @@ for (let i = 0; i < 52; i++) _DUST.push({
   ph: Math.random() * 6.28,
 });
 
+// --- 遮蔽タイル（影を落とすもの） ---------------------------------------------
+// # 壁 / b 書架 / 9 帳簿棚 / 4 柱時計 / 8 陳列ケース / B 黒い机 / A 金庫
+const _OCC = new Set(['#', 'b', '9', '4', '8', 'B', 'A']);
+
 // --- 光源の収集 --------------------------------------------------------------
-// プレイヤーの手提げランプ＋画面内の調査スポット（未調査は明るく、調査済みは暗く）＋階段の冷光
 function _fxLights() {
-  const out = [], p = S.player;
+  const out = [], p = S.player, T = FX.tune;
   const pcx = Math.round(p.fx) - Math.round(S.cam.x) + 8, pcy = Math.round(p.fy) - Math.round(S.cam.y) + 8;
   const base = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 78 : 66);
-  const T = FX.tune;
   const fl = .97 + T.flickAmp * Math.sin(S.tick * T.flickSpd) + (T.flickAmp * .4) * Math.sin(S.tick * T.flickSpd * 2.7 + 2);
-  out.push({ x: pcx, y: pcy, r: base * fl, warm: 1, core: .95 });
+  out.push({ x: pcx, y: pcy, r: base * fl, warm: 1, core: .95, caster: true });
   const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
   const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
   for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
@@ -93,6 +99,63 @@ function _fxLights() {
   return out;
 }
 
+// --- 投影影: プレイヤー光から遮蔽タイルの「裏側の辺」を遠方へ射影 ---------------
+function _castShadows(lx, ly, r) {
+  _Sg.clearRect(0, 0, 256, 224);
+  _Sg.fillStyle = '#000';
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  const EXT = r * 2.2, RR = (r + 26) * (r + 26);
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    if (!_OCC.has(S.map.m[ty][tx])) continue;
+    const sx = tx * TILE - cx, sy = ty * TILE - cy;
+    const dx = sx + 8 - lx, dy = sy + 8 - ly;
+    if (dx * dx + dy * dy > RR) continue;                       // 光の届かない遮蔽物は無視
+    // 4辺 [x1,y1,x2,y2,法線nx,ny] — 光から見て裏側の辺だけ射影する
+    const E = [[sx, sy, sx + 16, sy, 0, -1], [sx + 16, sy, sx + 16, sy + 16, 1, 0],
+               [sx + 16, sy + 16, sx, sy + 16, 0, 1], [sx, sy + 16, sx, sy, -1, 0]];
+    for (const [x1, y1, x2, y2, nx, ny] of E) {
+      const ex = (x1 + x2) / 2 - lx, ey = (y1 + y2) / 2 - ly;
+      if (ex * nx + ey * ny <= 0) continue;                     // 光を向いた辺はスキップ
+      let v1x = x1 - lx, v1y = y1 - ly, d1 = Math.hypot(v1x, v1y) || 1;
+      let v2x = x2 - lx, v2y = y2 - ly, d2 = Math.hypot(v2x, v2y) || 1;
+      _Sg.beginPath();
+      _Sg.moveTo(x1, y1); _Sg.lineTo(x2, y2);
+      _Sg.lineTo(x2 + v2x / d2 * EXT, y2 + v2y / d2 * EXT);
+      _Sg.lineTo(x1 + v1x / d1 * EXT, y1 + v1y / d1 * EXT);
+      _Sg.closePath(); _Sg.fill();
+    }
+  }
+}
+
+// --- リムライト: 光を向いた面の縁を 1px の暖色で照らす（疑似3Dの立体感） ---------
+function _rimLight(lx, ly, r) {
+  const T = FX.tune; if (T.rimAlpha <= 0) return;
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    if (!_OCC.has(S.map.m[ty][tx])) continue;
+    const sx = tx * TILE - cx, sy = ty * TILE - cy;
+    const E = [[sx, sy + .5, sx + 16, sy + .5, 0, -1], [sx + 15.5, sy, sx + 15.5, sy + 16, 1, 0],
+               [sx, sy + 15.5, sx + 16, sy + 15.5, 0, 1], [sx + .5, sy, sx + .5, sy + 16, -1, 0]];
+    for (const [x1, y1, x2, y2, nx, ny] of E) {
+      const ex = (x1 + x2) / 2 - lx, ey = (y1 + y2) / 2 - ly;
+      if (ex * nx + ey * ny >= 0) continue;                     // 光を向いた辺だけ
+      const d = Math.hypot(ex, ey);
+      const a = Math.max(0, 1 - d / r) * T.rimAlpha;
+      if (a < .02) continue;
+      g.strokeStyle = 'rgba(255,214,150,' + a.toFixed(3) + ')'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    }
+  }
+  g.restore();
+}
+
 function _wrapDraw(img, ox, oy, w, h) {           // タイル画像をスクロール込みで敷き詰め
   ox = ((ox % w) + w) % w; oy = ((oy % h) + h) % h;
   for (let y = -oy; y < 224; y += h) for (let x = -ox; x < 256; x += w) g.drawImage(img, x, y);
@@ -100,7 +163,9 @@ function _wrapDraw(img, ox, oy, w, h) {           // タイル画像をスクロ
 
 // --- ワールドFX（マップ描画の直後に実行） -------------------------------------
 function _fxWorld() {
-  const L = _fxLights();
+  const T = FX.tune, L = _fxLights(), pl = L[0];
+  // 投影影マスク（プレイヤー光のみが遮蔽される）
+  _castShadows(pl.x, pl.y, pl.r);
   // 塵: 最寄り光源からの距離で減衰、明滅
   g.save();
   for (const d of _DUST) {
@@ -109,21 +174,41 @@ function _fxWorld() {
     if (d.y < 0) d.y += 224; else if (d.y > 224) d.y -= 224;
     let a = 0;
     for (const l of L) { const dx = d.x - l.x, dy = d.y - l.y, dd = dx * dx + dy * dy; if (dd < l.r * l.r) a = Math.max(a, (1 - Math.sqrt(dd) / l.r) * .55); }
-    if (a > 0.02) { g.globalAlpha = a * (.65 + .35 * Math.sin(S.tick * FX.tune.dustSpd + d.ph * 5)); g.fillStyle = '#ffe9c0'; g.fillRect(d.x | 0, d.y | 0, 1, 1); }
+    if (a > 0.02) { g.globalAlpha = a * (.65 + .35 * Math.sin(S.tick * T.dustSpd + d.ph * 5)); g.fillStyle = '#ffe9c0'; g.fillRect(d.x | 0, d.y | 0, 1, 1); }
   }
   g.restore();
-  // ライトマップ: 青い闇の環境光に暖色光を加算 → 本画面へ乗算合成
+  // プレイヤー光: 単体で描いてから影マスクで削る
+  _Pg.globalCompositeOperation = 'source-over';
+  _Pg.clearRect(0, 0, 256, 224);
+  {
+    const gr = _Pg.createRadialGradient(pl.x, pl.y, pl.r * .15, pl.x, pl.y, pl.r);
+    gr.addColorStop(0, 'rgba(255,214,150,' + pl.core + ')');
+    gr.addColorStop(.6, 'rgba(255,214,150,' + (pl.core * .45) + ')');
+    gr.addColorStop(1, 'rgba(255,214,150,0)');
+    _Pg.fillStyle = gr; _Pg.beginPath(); _Pg.arc(pl.x, pl.y, pl.r, 0, 7); _Pg.fill();
+    _Pg.globalCompositeOperation = 'destination-out';
+    _Pg.globalAlpha = Math.max(0, Math.min(1, T.shadowLeak));
+    try { _Pg.filter = 'blur(' + T.shadowSoft + 'px)'; } catch (e) { }
+    _Pg.drawImage(_Scv, 0, 0);
+    _Pg.filter = 'none'; _Pg.globalAlpha = 1; _Pg.globalCompositeOperation = 'source-over';
+  }
+  // ライトマップ: 青い闇の環境光 ＋ 影付きプレイヤー光 ＋ その他の小光源 → 乗算
   _Lg.globalCompositeOperation = 'source-over';
   _Lg.fillStyle = 'rgb(18,22,46)'; _Lg.fillRect(0, 0, 256, 224);
   _Lg.globalCompositeOperation = 'lighter';
-  for (const l of L) {
+  _Lg.drawImage(_Pcv, 0, 0);
+  for (let k = 1; k < L.length; k++) {
+    const l = L[k];
     const gr = _Lg.createRadialGradient(l.x, l.y, l.r * .15, l.x, l.y, l.r);
     const c = l.warm ? 'rgba(255,214,150,' : 'rgba(150,190,255,';
     gr.addColorStop(0, c + l.core + ')'); gr.addColorStop(.6, c + (l.core * .45) + ')'); gr.addColorStop(1, c + '0)');
     _Lg.fillStyle = gr; _Lg.beginPath(); _Lg.arc(l.x, l.y, l.r, 0, 7); _Lg.fill();
   }
   g.save(); g.globalCompositeOperation = 'multiply'; g.drawImage(_Lcv, 0, 0); g.restore();
-  // グロー: 光源コアをぼかして加算（CG的な滲み）
+  // リムライト（乗算の後に加算 → 光を向いた面の縁だけ持ち上がる）
+  _rimLight(pl.x, pl.y, pl.r);
+  // グロー: 光源コアをぼかして加算。プレイヤー影の内側は削る
+  _Gg.globalCompositeOperation = 'source-over';
   _Gg.clearRect(0, 0, 256, 224);
   for (const l of L) {
     const rr = l.r * .55;
@@ -132,7 +217,10 @@ function _fxWorld() {
     gr.addColorStop(0, c + (.5 * l.core) + ')'); gr.addColorStop(1, c + '0)');
     _Gg.fillStyle = gr; _Gg.beginPath(); _Gg.arc(l.x, l.y, rr, 0, 7); _Gg.fill();
   }
-  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = FX.tune.glowAlpha;
+  _Gg.globalCompositeOperation = 'destination-out';
+  _Gg.globalAlpha = .5; _Gg.drawImage(_Scv, 0, 0);
+  _Gg.globalAlpha = 1; _Gg.globalCompositeOperation = 'source-over';
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = T.glowAlpha;
   try { g.filter = 'blur(3px)'; } catch (e) { }
   g.drawImage(_Gcv, 0, 0); g.filter = 'none'; g.restore();
   // 霧: 速度の異なる2層をスクリーン合成でスクロール
@@ -144,16 +232,16 @@ function _fxWorld() {
 
 // --- ポストプロセス（毎フレーム最終段） ----------------------------------------
 function _fxPost() {
+  const T = FX.tune;
   // ブルーム: 全画面をぼかし・彩度上げして加算
   _Tg.clearRect(0, 0, 256, 224);
   try { _Tg.filter = 'blur(2.2px) saturate(1.35) brightness(1.12)'; } catch (e) { }
   _Tg.drawImage(cv, 0, 0); _Tg.filter = 'none';
-  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = FX.tune.bloomAlpha; g.drawImage(_Tcv, 0, 0); g.restore();
-  // SAN連動の色収差: 正気度が下がるほど世界の輪郭がずれる
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = T.bloomAlpha; g.drawImage(_Tcv, 0, 0); g.restore();
+  // SAN連動の色収差: 正気度が下がるほど世界の輪郭がずれる（alpha は必ず 0 以上にクランプ）
   const sm = sanMax(), sr = Math.max(0, Math.min(1, sm > 0 ? S.san / sm : 0));
   if (sr < .7) {
     const k = (0.7 - sr) * 2.2;
-    // 0 以上に必ずクランプ（負値は Canvas に無視され、直前の alpha=1 で全開描画されるバグの元）
     const a = Math.max(0, Math.min(.12, .04 * k * (.75 + .25 * Math.sin(S.tick * .05))));
     if (a > .004) {
       g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = a;

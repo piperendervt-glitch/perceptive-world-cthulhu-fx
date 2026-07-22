@@ -15,6 +15,10 @@ const FX = { on: true, tune: {
   shadowSoft: 1.5,  // 影のぼかし(px)。0で硬い影
   shadowLeak: .85,  // 影がプレイヤー光を遮る率（1=完全遮断。少し漏らすと柔らかい）
   rimAlpha: .3,     // 光を向いた面の縁光（リムライト）の強さ。0で無効
+  tiltAmount: .7,   // チルトシフト（上下端のぼけ）の最大不透明度。0で無効
+  tiltBlur: 2.0,    // チルトシフトのぼかし量(px)
+  aoAlpha: .4,      // 接地AO（遮蔽物の根元の暗がり）の濃さ。0で無効
+  specAlpha: .16,   // 濡れ床スペキュラ（光源下の縦ハイライト）の強さ。0で無効
 } };
 
 // --- 元関数の退避と差し替え -------------------------------------------------
@@ -41,6 +45,15 @@ const _Gcv = _mkcv(256, 224), _Gg = _Gcv.getContext('2d');   // グロー(加算
 const _Tcv = _mkcv(256, 224), _Tg = _Tcv.getContext('2d');   // ブルーム作業用
 const _Ncv = _mkcv(256, 256), _Ng = _Ncv.getContext('2d');   // 霧ノイズ(タイル)
 const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグレイン
+const _Dcv = _mkcv(256, 224), _Dg = _Dcv.getContext('2d');   // チルトシフト作業用
+// チルトシフトの縦マスク（中央=透明・上下端=不透明）を事前生成
+const _Mcv = _mkcv(1, 224), _Mg = _Mcv.getContext('2d');
+(function () {
+  const gr = _Mg.createLinearGradient(0, 0, 0, 224);
+  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(.32, 'rgba(0,0,0,0)');
+  gr.addColorStop(.68, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)');
+  _Mg.fillStyle = gr; _Mg.fillRect(0, 0, 1, 224);
+})();
 
 // 霧: ソフト円ブロブの重ねで擬似バリューノイズを事前生成（四辺ラップ）
 (function () {
@@ -204,7 +217,39 @@ function _fxWorld() {
     gr.addColorStop(0, c + l.core + ')'); gr.addColorStop(.6, c + (l.core * .45) + ')'); gr.addColorStop(1, c + '0)');
     _Lg.fillStyle = gr; _Lg.beginPath(); _Lg.arc(l.x, l.y, l.r, 0, 7); _Lg.fill();
   }
+  // 接地AO: 遮蔽物の直下が床なら、その上端に暗がりを敷く（静的・光源非依存）
+  if (T.aoAlpha > 0) {
+    g.save(); g.globalCompositeOperation = 'multiply';
+    const ax0 = Math.floor(Math.round(S.cam.x) / TILE), ay0 = Math.floor(Math.round(S.cam.y) / TILE);
+    const acx = Math.round(S.cam.x), acy = Math.round(S.cam.y);
+    for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+      const tx = ax0 + i, ty = ay0 + j;
+      if (tx < 0 || ty < 0 || tx >= S.map.W || ty + 1 >= S.map.H) continue;
+      if (!_OCC.has(S.map.m[ty][tx]) || _OCC.has(S.map.m[ty + 1][tx])) continue;
+      const sx = tx * TILE - acx, sy = (ty + 1) * TILE - acy;
+      const gr = g.createLinearGradient(0, sy, 0, sy + 6);
+      gr.addColorStop(0, 'rgba(60,60,72,' + T.aoAlpha + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.fillRect(sx, sy, 16, 6);
+    }
+    g.restore();
+  }
   g.save(); g.globalCompositeOperation = 'multiply'; g.drawImage(_Lcv, 0, 0); g.restore();
+  // 濡れ床スペキュラ: 各光源の下に縦のハイライト条（床材の艶）
+  if (T.specAlpha > 0) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    for (const l of L) {
+      const len = l.r * .8, w2 = 3 + l.r * .06;
+      const gr = g.createLinearGradient(0, l.y + 6, 0, l.y + 6 + len);
+      const c = l.warm ? 'rgba(255,214,150,' : 'rgba(150,190,255,';
+      const a = T.specAlpha * l.core;
+      gr.addColorStop(0, c + a + ')'); gr.addColorStop(1, c + '0)');
+      g.fillStyle = gr;
+      g.beginPath(); g.moveTo(l.x - w2, l.y + 6); g.lineTo(l.x + w2, l.y + 6);
+      g.lineTo(l.x + w2 * .3, l.y + 6 + len); g.lineTo(l.x - w2 * .3, l.y + 6 + len);
+      g.closePath(); g.fill();
+    }
+    g.restore();
+  }
   // リムライト（乗算の後に加算 → 光を向いた面の縁だけ持ち上がる）
   _rimLight(pl.x, pl.y, pl.r);
   // グロー: 光源コアをぼかして加算。プレイヤー影の内側は削る
@@ -263,6 +308,18 @@ function _fxPost() {
   g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = .055;
   _wrapDraw(_Rcv, (Math.random() * 128) | 0, (Math.random() * 128) | 0, 128, 128);
   g.restore();
+  // チルトシフト（疑似被写界深度）: 上下端だけぼかし、中央にピント
+  if (T.tiltAmount > 0) {
+    _Dg.globalCompositeOperation = 'source-over';
+    _Dg.clearRect(0, 0, 256, 224);
+    try { _Dg.filter = 'blur(' + T.tiltBlur + 'px)'; } catch (e) { }
+    _Dg.drawImage(cv, 0, 0); _Dg.filter = 'none';
+    _Dg.globalCompositeOperation = 'destination-in';       // 縦マスクでぼけを上下端に限定
+    _Dg.drawImage(_Mcv, 0, 0, 256, 224);
+    _Dg.globalCompositeOperation = 'source-over';
+    g.save(); g.globalAlpha = Math.max(0, Math.min(1, T.tiltAmount));
+    g.drawImage(_Dcv, 0, 0); g.restore();
+  }
 }
 
 // --- draw() のラップ ----------------------------------------------------------

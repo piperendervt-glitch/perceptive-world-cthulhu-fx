@@ -1082,12 +1082,13 @@ const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグ�
 const _Dcv = _mkcv(256, 224), _Dg = _Dcv.getContext('2d');   // チルトシフト作業用
 // チルトシフトの縦マスク（ピント帯=透明・外側=不透明）。焦点Yに追従して毎フレーム生成
 const _Mcv = _mkcv(1, 224), _Mg = _Mcv.getContext('2d');
-function _tiltMask(fy) {
+function _tiltMask(fy, band, fall) {
   const T = FX.tune, c = (v) => Math.max(0, Math.min(1, v / 224));
+  band = band == null ? T.tiltBand : band; fall = fall == null ? T.tiltFall : fall;
   _Mg.clearRect(0, 0, 1, 224);
   const gr = _Mg.createLinearGradient(0, 0, 0, 224);
-  const s0 = c(fy - T.tiltBand - T.tiltFall), s1 = c(fy - T.tiltBand);
-  const s2 = c(fy + T.tiltBand), s3 = c(fy + T.tiltBand + T.tiltFall);
+  const s0 = c(fy - band - fall), s1 = c(fy - band);
+  const s2 = c(fy + band), s3 = c(fy + band + fall);
   gr.addColorStop(0, 'rgba(0,0,0,1)');
   gr.addColorStop(s0, 'rgba(0,0,0,1)'); gr.addColorStop(s1, 'rgba(0,0,0,0)');
   gr.addColorStop(s2, 'rgba(0,0,0,0)'); gr.addColorStop(s3, 'rgba(0,0,0,1)');
@@ -1334,10 +1335,14 @@ function _fxPost() {
   g.restore();
   // チルトシフト（疑似被写界深度）: ピント帯をプレイヤーの画面Yに追従させ、外側をぼかす
   if (T.tiltOn && T.tiltAmount > 0) {
-    let fy = 112;                                          // 既定=画面中央（戦闘など）
+    let fy = 112, band = null, fall = null;                // 既定=画面中央（戦闘など）
     if (S.scene !== 'battle' && S.map && S.player)
       fy = Math.round(S.player.fy) - Math.round(S.cam.y) + 8;
-    _tiltMask(Math.max(40, Math.min(184, fy)));
+    fy = Math.max(40, Math.min(184, fy));
+    // オーバーライド: 注視シーン等が広いピント帯を要求できる（null なら通常）
+    const ov = (typeof globalThis.FX_DOF_OVERRIDE === 'function') ? globalThis.FX_DOF_OVERRIDE() : null;
+    if (ov) { fy = ov.fy; band = ov.band; fall = ov.fall; }
+    _tiltMask(fy, band, fall);
     _Dg.globalCompositeOperation = 'source-over';
     _Dg.clearRect(0, 0, 256, 224);
     try { _Dg.filter = 'blur(' + T.tiltBlur + 'px)'; } catch (e) { }
@@ -1521,6 +1526,46 @@ function _assocBatch() {
 // --- 注視カード: (spot,深度) ごとにプロシージャル生成してキャッシュ ------------
 // フレームバッファ拡大は「移動中の演出」だけに使い、静止時は素材から高精細に再描画する。
 // 生成は数百マイクロ秒・キャッシュ済みなら0コスト（=事前用意した高解像度画像と等価）。
+// --- ピクセルアート細分化（EPX/Scale2x系）: 16x16 → 32x32 → 64x64 の実グリッド細分 ---
+// 斜め線の階段が細ドットで滑らかになり、「寄ると絵が細かくなる」を実データで実現する
+function _epx(data, w, h) {
+  const out = new Uint8ClampedArray(w * 2 * h * 2 * 4);
+  const at = (x, y) => { x = Math.max(0, Math.min(w - 1, x)); y = Math.max(0, Math.min(h - 1, y)); return (y * w + x) * 4; };
+  const eq = (i, j) => data[i] === data[j] && data[i + 1] === data[j + 1] && data[i + 2] === data[j + 2] && data[i + 3] === data[j + 3];
+  const put = (x, y, i) => { const o = (y * w * 2 + x) * 4; out[o] = data[i]; out[o + 1] = data[i + 1]; out[o + 2] = data[i + 2]; out[o + 3] = data[i + 3]; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const P = at(x, y), A = at(x, y - 1), B = at(x + 1, y), C = at(x - 1, y), D = at(x, y + 1);
+    let p1 = P, p2 = P, p3 = P, p4 = P;
+    if (eq(C, A) && !eq(C, D) && !eq(A, B)) p1 = A;
+    if (eq(A, B) && !eq(A, C) && !eq(B, D)) p2 = B;
+    if (eq(D, C) && !eq(D, B) && !eq(C, A)) p3 = C;
+    if (eq(B, D) && !eq(B, A) && !eq(D, C)) p4 = B;
+    put(x * 2, y * 2, p1); put(x * 2 + 1, y * 2, p2);
+    put(x * 2, y * 2 + 1, p3); put(x * 2 + 1, y * 2 + 1, p4);
+  }
+  return out;
+}
+// 輪郭陰影: 細グリッド上で、色境界の上辺にハイライト・下辺に影・側辺に弱い陰
+function _contourShade(q, data, n, x0, y0, cell) {
+  const at = (x, y) => (y * n + x) * 4;
+  const diff = (i, j) => Math.abs(data[i] - data[j]) + Math.abs(data[i + 1] - data[j + 1]) + Math.abs(data[i + 2] - data[j + 2]) > 36;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = at(x, y);
+    const lum = data[i] * .3 + data[i + 1] * .6 + data[i + 2] * .1;
+    if (lum < 8) continue;
+    const bx = x0 + x * cell, by = y0 + y * cell;
+    if (by + cell < 0 || by > 224 || bx + cell < 0 || bx > 256) continue;
+    if (y > 0 && diff(i, at(x, y - 1)) && lum >= (data[at(x, y - 1)] * .3 + data[at(x, y - 1) + 1] * .6 + data[at(x, y - 1) + 2] * .1))
+      { q.fillStyle = 'rgba(255,242,215,.22)'; q.fillRect(bx, by, cell, 1); }
+    if (y < n - 1 && diff(i, at(x, y + 1)))
+      { q.fillStyle = 'rgba(0,0,0,.20)'; q.fillRect(bx, by + cell - 1, cell, 1); }
+    if (x > 0 && diff(i, at(x - 1, y)))
+      { q.fillStyle = 'rgba(255,242,215,.08)'; q.fillRect(bx, by, 1, cell); }
+    if (x < n - 1 && diff(i, at(x + 1, y)))
+      { q.fillStyle = 'rgba(0,0,0,.10)'; q.fillRect(bx + cell - 1, by, 1, cell); }
+  }
+}
+
 const _cardCache = new Map();
 function _makeScene(id, depth) {
   const key = id + ':' + depth;
@@ -1534,20 +1579,24 @@ function _makeScene(id, depth) {
   // 2) フルブリードシーン 256x224: スプライトが画面全体を覆う倍率（深度で寄る）
   const c = document.createElement('canvas'); c.width = 256; c.height = 224;
   const q = c.getContext('2d'); q.imageSmoothingEnabled = false;
-  const K = [0, 16, 20, 26][depth] || 26;
-  const x0 = Math.round(128 - 8 * K), y0 = Math.round(104 - 8 * K);
-  q.drawImage(src, 0, 0, 16, 16, x0, y0, 16 * K, 16 * K);
-  // 3) 高精細層: 各ドットの上辺に微光・下辺に微影（彫り込み立体ドット）
-  for (let yy = 0; yy < 16; yy++) for (let xx = 0; xx < 16; xx++) {
-    const i4 = (yy * 16 + xx) * 4;
-    if (px16[i4 + 3] === 0) continue;
-    const lum = px16[i4] * .3 + px16[i4 + 1] * .6 + px16[i4 + 2] * .1;
-    if (lum < 8) continue;
-    const bx = x0 + xx * K, by = y0 + yy * K;
-    if (by + K < 0 || by > 224 || bx + K < 0 || bx > 256) continue;
-    q.fillStyle = 'rgba(255,240,210,.09)'; q.fillRect(bx, by, K, 1);
-    q.fillStyle = 'rgba(0,0,0,.13)'; q.fillRect(bx, by + K - 1, K, 1);
-  }
+  // 3) ピクセルアート細分化: 深度1=32グリッド(EPX×1)、深度2以降=64グリッド(EPX×2)。
+  //    「寄るほど絵の実解像度が上がる」— 形が細ドットで鮮明になり、輪郭陰影が加わる
+  const K = [0, 16, 20, 28][depth] || 28;                  // 画面上のスプライト総寸/16
+  const passes = depth >= 2 ? 2 : 1;
+  let fine = px16, n = 16;
+  for (let p2 = 0; p2 < passes; p2++) { fine = _epx(fine, n, n); n *= 2; }
+  const fcv = document.createElement('canvas'); fcv.width = n; fcv.height = n;
+  const fg = fcv.getContext('2d');
+  const fim = fg.createImageData(n, n); fim.data.set(fine); fg.putImageData(fim, 0, 0);
+  const cell = Math.max(1, Math.round(16 * K / n));        // 細ドット1個の画面上サイズ
+  const x0 = Math.round(128 - (n * cell) / 2), y0 = Math.round(104 - (n * cell) / 2);
+  q.drawImage(fcv, 0, 0, n, n, x0, y0, n * cell, n * cell);
+  //    輪郭陰影（細グリッド精度）＋物体全体の上下ライトグラデーション
+  _contourShade(q, fine, n, x0, y0, cell);
+  q.save(); q.globalCompositeOperation = 'soft-light';
+  const lg = q.createLinearGradient(0, 0, 0, 224);
+  lg.addColorStop(0, 'rgba(255,240,210,.5)'); lg.addColorStop(1, 'rgba(20,16,10,.5)');
+  q.fillStyle = lg; q.fillRect(0, 0, 256, 224); q.restore();
   // 4) 素材面のヘアライン（木目/石目）と埃 — 画面全域・シード決定論
   let rs = (id.charCodeAt(0) * 2654435761 + depth * 97) >>> 0;
   const rnd = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -1580,6 +1629,8 @@ const _Zg = _Zcv.getContext('2d');
 function _spotScreen() {
   return [ASSOC.fx * TILE - Math.round(S.cam.x) + 8, ASSOC.fy * TILE - Math.round(S.cam.y) + 8];
 }
+// 注視中はDoFのピント帯を上下の文字プレートまで広げる（最外周のみ僅かに残す）
+globalThis.FX_DOF_OVERRIDE = () => ASSOC.depth > 0 ? { fy: 104, band: 108, fall: 14 } : null;
 globalThis.FX_PREPOST = function () {
   const now = S.tick;
   // 波紋（対象スポットから拡がる輪）

@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -88,6 +88,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     } return sum; };
   chk('カードに1px精度のディテールが乗っている（勾配>0の微細線）',
     grad(card.getContext('2d'), 72, 44, 112, 104) > 0);
+  // EPX細分化の単体検証: 対角線パターンで、細分ドットが親ブロックと異なる値を持つ
+  // （=単純な整数倍拡大ではなく、実グリッドが細分されている証明）
+  const pat = new Uint8ClampedArray(4 * 4 * 4);
+  for (let i2 = 0; i2 < 4; i2++) { const o = (i2 * 4 + i2) * 4; pat[o] = 255; pat[o + 3] = 255; }
+  for (let i2 = 0; i2 < pat.length; i2 += 4) pat[i2 + 3] = 255;
+  const up = T.epx(pat, 4, 4);
+  let subdiv = 0;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const c2 = (y * 8 + x) * 4, p2 = ((y >> 1) * 4 + (x >> 1)) * 4;
+    if (up[c2] !== pat[p2]) subdiv++;
+  }
+  chk('EPXが細分ドットを生成する（親ブロックと異なる画素>0）', subdiv > 0, subdiv + '画素');
+  // 深度進行で絵が変わる（深度2はEPX×2の64グリッド版）
+  const d1 = T.mkCard('1', 1).getContext('2d').getImageData(0, 0, 256, 224).data;
+  const d2 = T.mkCard('1', 2).getContext('2d').getImageData(0, 0, 256, 224).data;
+  let ndiff = 0; for (let i2 = 0; i2 < d1.length; i2 += 40) if (d1[i2] !== d2[i2]) ndiff++;
+  chk('深度1と深度2でシーンが異なる（寄るほど描き直される）', ndiff > 100, ndiff + '点');
+  // DoFオーバーライド: 注視中は広帯、非注視は null
+  chk('注視中はDoF広帯オーバーライド', (() => { const o = T.dof(); return o && o.band >= 100; })());
   T.zout(); await sleep(400);
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));

@@ -1141,12 +1141,13 @@ const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグ�
 const _Dcv = _mkcv(256, 224), _Dg = _Dcv.getContext('2d');   // チルトシフト作業用
 // チルトシフトの縦マスク（ピント帯=透明・外側=不透明）。焦点Yに追従して毎フレーム生成
 const _Mcv = _mkcv(1, 224), _Mg = _Mcv.getContext('2d');
-function _tiltMask(fy) {
+function _tiltMask(fy, band, fall) {
   const T = FX.tune, c = (v) => Math.max(0, Math.min(1, v / 224));
+  band = band == null ? T.tiltBand : band; fall = fall == null ? T.tiltFall : fall;
   _Mg.clearRect(0, 0, 1, 224);
   const gr = _Mg.createLinearGradient(0, 0, 0, 224);
-  const s0 = c(fy - T.tiltBand - T.tiltFall), s1 = c(fy - T.tiltBand);
-  const s2 = c(fy + T.tiltBand), s3 = c(fy + T.tiltBand + T.tiltFall);
+  const s0 = c(fy - band - fall), s1 = c(fy - band);
+  const s2 = c(fy + band), s3 = c(fy + band + fall);
   gr.addColorStop(0, 'rgba(0,0,0,1)');
   gr.addColorStop(s0, 'rgba(0,0,0,1)'); gr.addColorStop(s1, 'rgba(0,0,0,0)');
   gr.addColorStop(s2, 'rgba(0,0,0,0)'); gr.addColorStop(s3, 'rgba(0,0,0,1)');
@@ -1393,10 +1394,14 @@ function _fxPost() {
   g.restore();
   // チルトシフト（疑似被写界深度）: ピント帯をプレイヤーの画面Yに追従させ、外側をぼかす
   if (T.tiltOn && T.tiltAmount > 0) {
-    let fy = 112;                                          // 既定=画面中央（戦闘など）
+    let fy = 112, band = null, fall = null;                // 既定=画面中央（戦闘など）
     if (S.scene !== 'battle' && S.map && S.player)
       fy = Math.round(S.player.fy) - Math.round(S.cam.y) + 8;
-    _tiltMask(Math.max(40, Math.min(184, fy)));
+    fy = Math.max(40, Math.min(184, fy));
+    // オーバーライド: 注視シーン等が広いピント帯を要求できる（null なら通常）
+    const ov = (typeof globalThis.FX_DOF_OVERRIDE === 'function') ? globalThis.FX_DOF_OVERRIDE() : null;
+    if (ov) { fy = ov.fy; band = ov.band; fall = ov.fall; }
+    _tiltMask(fy, band, fall);
     _Dg.globalCompositeOperation = 'source-over';
     _Dg.clearRect(0, 0, 256, 224);
     try { _Dg.filter = 'blur(' + T.tiltBlur + 'px)'; } catch (e) { }

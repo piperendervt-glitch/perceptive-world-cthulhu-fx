@@ -152,3 +152,9 @@ FX 層はシナリオ固有参照が `SPOT` / `S.used` / `S.mapKey` の3点の�
   - `test_fx_foghorn.js`: 起動・光源供給・松の裏の投影影（109.2→39.8）・低SANスイープ
     （sanMax=20 なので SAN∈{20,13,8,3}）で ALL PASS。テスト中の移動はイベントタイル
     （岩場R・道標X）を踏んで対話が発生し得るため、歩行ではなくテレポートで座標を固定した。
+
+- 2026-07-22 (10): **連想Demo 0 実装**（stacks-assoc.html）。計画は docs/PLAN_ASSOCIATIVE_WORLD.md。
+  ズーム＝LODの視覚言語: 注視深度の上限=1+スポットLOD。疑似バッチ(30秒)の共起エッジ発火で
+  対象LOD+1→波紋＋灯り増強＋通知→深いズーム解禁→次の語。ハードコードツリー（語9・エッジ5）、
+  単一HTML・サーバ/LLM不要。smoke test 15項目（tools/test_assoc.js）ALL PASS。
+  灯り連動は FXA.lights のラップで実現（アダプタ本体は不変更）。

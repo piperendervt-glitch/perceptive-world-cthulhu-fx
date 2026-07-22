@@ -1,0 +1,1606 @@
+<!-- perceptive-world — 2D RPG demo (Famicom/SFC style)
+     scenario: stacks (「閉架書庫の夜」/ 探索主体・戦闘最小)
+     rules: 2D6+mod, crit=12, fumble=2 ／ HP と SAN（正気度）の二本立て
+     ※ 本ファイルは埋め込みアトラスを持たない（プロシージャル描画のみ）。
+       ゴブリン版 index.html とはエンジン構造だけを共有する独立シナリオ。 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Perceptive World — 閉架書庫の夜</title>
+<style>
+  :root{
+    --win:#182848; --winb:#f8f8f8; --wind:#3858a8;
+    --txt:#ffffff; --sel:#ffe040; --dim:#a8b0d0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;
+    font-family:'DotGothic16','Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;}
+  #wrap{position:fixed;inset:0;touch-action:none;display:flex;align-items:center;justify-content:center;}
+  #screen{position:relative;touch-action:manipulation;width:min(100vw, calc(100vh*8/7));height:min(100vh, calc(100vw*7/8));
+    background:#000;overflow:hidden;box-shadow:0 0 0 3px #333, 0 0 40px #000;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;
+    image-rendering:crisp-edges;}
+  /* retro windows */
+  .win{position:absolute;background:var(--win);border:3px solid var(--winb);
+    border-radius:4px;color:var(--txt);padding:8px 10px;line-height:1.55;
+    text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;
+    font-size:clamp(10px,3.1vmin,17px);}
+  .win .cap{color:var(--sel);}
+  #dlg{left:4%;right:4%;bottom:3%;min-height:20%;display:none;}
+  #dlg .name{color:var(--sel);font-weight:bold;margin-bottom:2px;}
+  #dlg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);
+    animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #choices{position:absolute;right:4%;bottom:calc(3% + 22%);display:none;min-width:36%;}
+  #choices .opt{padding:2px 6px 2px 20px;position:relative;cursor:pointer;}
+  #choices .opt.on::before{content:'▶';position:absolute;left:4px;color:var(--sel);}
+  /* battle */
+  #bStatus{left:3%;bottom:3%;width:44%;display:none;font-size:clamp(9px,2.7vmin,15px);}
+  #bStatus .bar{height:7px;background:#000;border:1px solid #6a7;margin:2px 0 5px;border-radius:2px;overflow:hidden;}
+  #bStatus .bar i{display:block;height:100%;}
+  #bMenu{right:3%;bottom:3%;width:44%;display:none;}
+  #bMenu .opt{padding:2px 6px 2px 22px;position:relative;cursor:pointer;}
+  #bMenu .opt.on::before{content:'▶';position:absolute;left:6px;color:var(--sel);}
+  #bMenu .opt.dis{color:#6a7092;}
+  #bMsg{left:3%;right:3%;bottom:3%;min-height:16%;display:none;}
+  #bMsg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #prep{left:3%;top:3%;display:none;font-size:clamp(9px,2.6vmin,14px);padding:5px 9px;}
+  #zoom{position:absolute;right:3%;top:3%;display:none;flex-direction:column;gap:4px;align-items:flex-end;z-index:6;}
+  #zoom .zlvl{background:var(--win);border:3px solid var(--winb);border-radius:4px;color:#fff;
+    padding:4px 9px;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;}
+  #zoom .zb{background:#3858a8;border:2px solid #fff;border-radius:6px;color:#fff;cursor:pointer;
+    padding:6px 10px;font-family:inherit;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;
+    box-shadow:0 2px 0 #12244f;}
+  #zoom .zb:active{transform:translateY(2px);box-shadow:none;}
+  #zoom .zb:disabled{background:#33395a;color:#7078a0;border-color:#556;cursor:default;box-shadow:none;}
+
+  /* ===== detail +1/+2 : classic FF-style blue command window ===== */
+  #screen.hi .win, #screen.hi #zoom .zlvl{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb 0%,#14238a 55%,#0d1a6e 100%);
+    box-shadow:inset 0 0 0 2px #14239a, inset 0 0 0 4px #7aa0ff, 0 0 0 2px #0a1240, 0 2px 6px rgba(0,0,0,.5);
+    border-radius:7px;
+    color:#fff;
+  }
+  #screen.hi .win .cap, #screen.hi #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.hi #zoom .zb{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb,#14238a);
+    box-shadow:inset 0 0 0 2px #7aa0ff, 0 3px 0 #0a1240;
+    border-radius:7px;
+  }
+  #screen.hi #zoom .zb:active{transform:translateY(2px);box-shadow:inset 0 0 0 2px #7aa0ff;}
+  #screen.hi #zoom .zb:disabled{background:#2a3560;color:#8a92c0;border-color:#8fa0d8;box-shadow:none;}
+
+  /* ===== detail +3 : well close-up "inspect" mode ===== */
+  /* the close-up art is shown as a DOM layer, NOT on the 256x224 canvas: drawing it there
+     squeezed a ~900px-tall source into ~180px before the canvas got scaled back up.
+     Box = FOCUS_AREA {x:16,y:8,w:224,h:180} of the 256x224 frame, in percent. */
+  #focusImg{position:absolute;left:6.25%;top:3.5714%;width:87.5%;height:80.3571%;
+    object-fit:contain;object-position:center;image-rendering:pixelated;
+    display:none;z-index:3;pointer-events:none;}
+  #focusImg.full{left:0;top:0;width:100%;height:100%;object-fit:cover;} /* lookout view is full-bleed */
+  #screen.lod3 #focusImg.on{display:block;}
+  #focus{position:absolute;left:0;right:0;bottom:5%;display:none;flex-direction:column;
+    align-items:center;gap:6px;z-index:7;pointer-events:none;}
+  #focus .fcap{
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#fff;padding:6px 22px;
+    letter-spacing:.18em;font-size:clamp(12px,3.6vmin,20px);text-shadow:2px 2px 0 #000;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 14px rgba(0,0,0,.7);}
+  #focus .fhint{color:#b9c6ee;font-size:clamp(9px,2.6vmin,14px);text-shadow:1px 1px 0 #000;}
+  #screen.lod3 #focus{display:flex;}
+  #screen.lod3 #prep{display:none !important;}
+  #screen.lod3 #zoom .zlvl{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 3px 10px rgba(0,0,0,.6);
+    color:#fff;letter-spacing:.08em;}
+  #screen.lod3 #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.lod3 #zoom .zb{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#243059,#0b1024);
+    box-shadow:inset 0 0 0 2px #6d84c8, 0 3px 0 #05070d;}
+  #screen.lod3 #zoom #zoomIn{display:none;}
+  #screen.lod3.tower #zoom #zoomIn{display:block;}   /* climbing still needs ＋拡大 */
+  #screen.lod3.room #zoom #zoomIn{display:block;}    /* +2 room scene can still zoom to +3 */
+  /* クラス名は .foe（敵ラベル）と衝突させないこと: #screen に .foe を付けると
+     .foe{position:absolute;transform:translateX(-50%)} を拾って画面ごとずれる。 */
+  #screen.lod3.foezoom #zoom #zoomIn{display:block;} /* 戦闘 +2（敵の拡大）はまだ +3 に寄れる */
+  /* 戦闘 +2/+3 の画面割り: 上=敵名とヒント / その下=敵HP / 中央=敵の画 /
+     右下=弱点(+3) / 左下=味方ステータス（従来位置のまま残す）。
+     どれも重ならないよう帯で分けている（味方HPを畳まないのが前提）。 */
+  #screen.lod3.foezoom #focus,
+  #screen.lod3.foe3    #focus{top:2%;bottom:auto;}
+  #screen.lod3 #bStatus{z-index:8;}                  /* 画の DOM 層(#focusImg)より前に出す */
+  #screen.lod3.foezoom #focusImg,
+  #screen.lod3.foe3    #focusImg{top:18%;height:52%;}   /* +2/+3 とも同じ帯・同じ精細経路 */
+  #screen.lod3.foe3 #focusMsg{top:auto;bottom:21%;left:50%;right:4%;}  /* 味方ステータスの右隣 */
+  /* コマンド窓とメッセージ窓だけ畳む（inline の display は残るので +1 で元の窓が戻る） */
+  #screen.lod3 #bMenu, #screen.lod3 #bMsg{display:none !important;}
+  #focusMsg{position:absolute;left:8%;right:8%;top:16%;display:none;z-index:8;pointer-events:none;
+    background:linear-gradient(180deg,rgba(26,35,64,.92) 0%,rgba(11,16,36,.92) 60%,rgba(5,7,13,.94) 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#eef3ff;padding:10px 14px;line-height:1.6;
+    font-size:clamp(10px,3vmin,16px);text-shadow:2px 2px 0 #000;letter-spacing:.04em;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 16px rgba(0,0,0,.75);}
+  #focusMsg .gain{color:#ffe08a;}
+  #screen.lod3 #focusMsg.on{display:block;}
+  /* dice */
+  #dice{position:absolute;left:50%;top:30%;transform:translateX(-50%);display:none;gap:8px;z-index:5;}
+  #dice.shake{animation:diceshake .1s infinite;}
+  @keyframes diceshake{
+    0%{transform:translateX(-50%) translateY(0) rotate(0)}
+    30%{transform:translateX(-51%) translateY(-4px) rotate(-8deg)}
+    60%{transform:translateX(-49%) translateY(3px) rotate(7deg)}
+    100%{transform:translateX(-50%) translateY(0) rotate(0)}}
+  .die{width:clamp(24px,7.5vmin,44px);aspect-ratio:1;background:#fff;border:2px solid #000;
+    border-radius:6px;position:relative;box-shadow:0 3px 0 #888;}
+  .die.roll{animation:diehop .12s infinite alternate;}
+  @keyframes diehop{from{transform:translateY(0) rotate(-10deg)}to{transform:translateY(-3px) rotate(12deg)}}
+  .die .p{position:absolute;width:18%;aspect-ratio:1;background:#000;border-radius:50%;}
+  .die .n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:#111;font-weight:700;font-size:clamp(13px,4.2vmin,26px);}
+  .die .lbl{position:absolute;left:0;right:0;bottom:-1.15em;text-align:center;color:#cdd;
+    font-size:clamp(7px,2vmin,11px);text-shadow:1px 1px 0 #000;}
+  /* enemy HP labels */
+  #foes{position:absolute;inset:0;display:none;pointer-events:none;z-index:4;}
+  .foe{position:absolute;transform:translateX(-50%);text-align:center;width:26%;
+    font-size:clamp(8px,2.4vmin,13px);color:#fff;text-shadow:1px 1px 0 #000;line-height:1.1;}
+  .foe .fn{color:#ffcf6a;white-space:nowrap;}
+  .foe .fbar{height:5px;background:#000;border:1px solid #b55;border-radius:2px;margin:1px auto;width:80%;overflow:hidden;}
+  .foe .fbar i{display:block;height:100%;background:#e04040;}
+  .foe .fhp{font-size:.82em;color:#eee;}
+  /* 詳細度+1（通常の戦闘画面）では敵HPを伏せる。HPは+2/+3（対象の拡大表示）でだけ明かす。 */
+  .foe .fbar, .foe .fhp{display:none;}
+  /* +1 の対象選択中は、狙っている敵の名前を光らせる（複数敵の個別選択の手掛かり） */
+  #foes.picking .foe.sel .fn{color:#fff;text-shadow:0 0 6px #ffcf6a,0 0 2px #ffcf6a,1px 1px 0 #000;}
+  #foes.picking .foe.sel .fn::before{content:'▶';color:#ffcf6a;margin-right:2px;}
+  /* 詳細度+2/+3 : 対象の敵だけを 1 体表示（名前は #focus の見出しが出すので畳む） */
+  #foes.zoom .foe{display:none;}
+  #foes.zoom .foe.sel{display:block;left:50% !important;top:15% !important;width:70%;
+    font-size:clamp(10px,3vmin,17px);}
+  #foes.zoom .foe.sel .fn{display:none;}
+  #foes.zoom .foe.sel .fbar{display:block;height:8px;width:64%;border-radius:3px;}
+  #foes.zoom .foe.sel .fhp{display:block;font-size:1em;color:#fff;letter-spacing:.06em;}
+  /* title / end */
+  .full{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;
+    justify-content:center;color:#fff;text-align:center;background:rgba(0,0,10,.55);gap:10px;}
+  .full h1{font-size:clamp(18px,7vmin,44px);margin:0;color:#ffe040;text-shadow:2px 2px 0 #000,0 0 12px #b60;}
+  .full .sub{color:#cdd; font-size:clamp(10px,3vmin,16px);}
+  .full .press{margin-top:14px;color:#ffe040;animation:blink 1.1s steps(2) infinite;font-size:clamp(11px,3.4vmin,18px);}
+  @keyframes blink{50%{opacity:0}}
+  /* touch controls */
+  #pad{position:absolute;left:2%;bottom:2%;width:34vmin;height:34vmin;display:none;opacity:.75;touch-action:none;}
+  #pad .k{position:absolute;background:#2a2f4a;border:2px solid #cfd;border-radius:8px;color:#cfd;
+    display:flex;align-items:center;justify-content:center;font-size:5vmin;}
+  #pad .up{left:34%;top:0;width:32%;height:34%;} #pad .dn{left:34%;bottom:0;width:32%;height:34%;}
+  #pad .lf{left:0;top:34%;width:34%;height:32%;} #pad .rt{right:0;top:34%;width:34%;height:32%;}
+  #btns{position:absolute;right:2%;bottom:2%;display:none;gap:3vmin;opacity:.8;touch-action:none;}
+  #btns .b{width:14vmin;height:14vmin;border-radius:50%;background:#3858a8;border:3px solid #fff;
+    color:#fff;font-size:5vmin;display:flex;align-items:center;justify-content:center;}
+  #btns .b.b2{background:#a03028;}
+</style>
+
+<div id="wrap"><div id="screen">
+  <canvas id="cv" width="256" height="224"></canvas>
+  <img id="focusImg" alt="">
+
+  <div id="prep" class="win"><span id="prepLbl">よあけまで</span> <span id="prepN" class="cap">0/3</span></div>
+
+  <div id="zoom">
+    <div class="zlvl"><span id="zlvlLbl">しょうさいど</span> <span id="zlvlN" class="cap">0</span></div>
+    <button id="zoomIn" class="zb">＋ ズームイン</button>
+    <button id="zoomOut" class="zb">－ ズームアウト</button>
+  </div>
+
+  <div id="focusMsg"></div>
+
+  <div id="focus">
+    <div class="fcap"></div>
+    <div class="fhint">十字キー / －縮小 で戻る</div>
+  </div>
+
+  <div id="dlg" class="win"><div class="name" id="dName"></div><div id="dText"></div><span class="adv">▼</span></div>
+  <div id="choices" class="win"></div>
+
+  <div id="bStatus" class="win"></div>
+  <div id="bMenu" class="win"></div>
+  <div id="bMsg" class="win"><span id="bMsgT"></span><span class="adv">▼</span></div>
+  <div id="foes"></div>
+  <div id="dice"><div class="die" id="d1"></div><div class="die" id="d2"></div></div>
+
+  <div id="title" class="full">
+    <h1>PERCEPTIVE WORLD</h1>
+    <div class="sub">— 閉架書庫の夜 —</div>
+    <div class="sub" style="font-size:.8em;opacity:.8">連想デモ0 / ＋で注視・連想が世界を育てる（V:FX B:DoF）</div>
+    <div class="press">PRESS Z / TAP</div>
+  </div>
+  <div id="win" class="full"><h1 id="winTtl">クリア！</h1><div class="sub" id="winSub"></div><div class="press">PRESS Z / TAP</div></div>
+  <div id="over" class="full"><h1 style="color:#e55" id="overTtl">意識が途切れた…</h1><div class="sub" id="overSub">町の広場で目を覚ました。</div><div class="press">PRESS Z でさいちょうせん</div></div>
+
+  <div id="pad">
+    <div class="k up" data-k="up">▲</div><div class="k dn" data-k="down">▼</div>
+    <div class="k lf" data-k="left">◀</div><div class="k rt" data-k="right">▶</div>
+  </div>
+  <div id="btns"><div class="b b2" data-k="cancel">B</div><div class="b" data-k="ok">A</div></div>
+</div></div>
+
+<script>
+"use strict";
+// ============================================================================
+//  scenario: stacks 「閉架書庫の夜」 — 探索主体 / 戦闘は回避可能な1回のみ
+//
+//  【フェーズC】YAML ノード解釈エンジン(フェーズA)に先立ち、探索シナリオが
+//  必要とする語彙を *実装として* 洗い出すための試作。
+//  語彙は SPOT / ENDINGS の 2 テーブルに集約してある。ここが将来の
+//  design/scenario-stacks.yaml のスキーマ原型になる。
+//    when     … 手がかり/神話技能を見る述語（条件つき選択肢・再訪時の分岐）
+//    gives    … 手がかりの獲得
+//    mythos   … クトゥルフ神話技能の上昇（= SAN上限の低下）
+//    san      … 1d100 ロールアンダーの正気度チェック（成功/失敗の喪失量）
+//    unlocks  … 扉・階段の開放フラグ
+//    once     … 使い切りかどうか
+//
+//  【SAN仕様】クトゥルフ神話TRPG 7版準拠。
+//    ・SANチェックは 1d100 ロールアンダー（現在SAN以下で成功）
+//    ・喪失量は「成功/失敗」表記（例 1/1D6）
+//    ・SAN上限 = 99 − クトゥルフ神話技能。知るほど戻れる余地が減る
+//    ・1回で5点以上喪失 → 一時的狂気
+//    ・累計で開始SANの1/5を喪失 → 不定の狂気
+//    ・SAN 0 → 永久的狂気
+//  探索・戦闘の判定は既存2シナリオと同じ 2D6+修正のまま（規約は意図的に混在）。
+// ============================================================================
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+g.imageSmoothingEnabled = false;
+const TILE = 16, VW = 16, VH = 14;
+document.getElementById('zoom').style.display = 'none';
+
+function px(x, y, w, h, c) { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function d6() { return 1 + Math.floor(Math.random() * 6); }
+function d10() { return Math.floor(Math.random() * 10); }
+function d100() { const t = d10(), o = d10(); let v = t * 10 + o; if (v === 0) v = 100; return { v, t, o }; }
+function modOf(v) { return v - 8; }
+const HERO_STR = 8, HERO_WIL = 9, HERO_EDU = 10;   // 体力 / 意志 / 教育
+
+// ============================== maps ========================================
+// # 壁 / . 床 / b 書架 / S 階段 / 数字・英字 = 調査スポットID
+const F1_ROWS = [
+  "##################",
+  "#................#",
+  "#.bbbb....bbbb...#",
+  "#................#",
+  "#.bbbb....bbbb..4#",
+  "#................#",
+  "#....3......1....#",
+  "#................#",
+  "#.bbbb....bbbb...#",
+  "#................#",
+  "#......S....2....#",
+  "#................#",
+  "##################",
+];
+const B1_ROWS = [
+  "##################",
+  "#....S...........#",
+  "#.bb.bbb.bbb.bb..#",
+  "#.bb.bbb.bbb.bb..#",
+  "#................#",
+  "#.bb.5bb.bbb.bb.8#",
+  "#.bb.bbb.bbb.bb..#",
+  "#................#",
+  "#.bb.bbb.6bb.bb..#",
+  "#.bb.bbb.bbb.bb..#",
+  "#................#",
+  "#..7........T....#",
+  "##################",
+];
+const B2_ROWS = [
+  "##############",
+  "#............#",
+  "#....T.......#",
+  "#............#",
+  "#..9......A..#",
+  "#............#",
+  "#.....B......#",
+  "#............#",
+  "##############",
+];
+const WALK = new Set(['.']);
+
+function parseMap(rows, kind, sx, sy, dir) {
+  const m = rows.map(r => r.split(''));
+  return { kind, m, W: m[0].length, H: m.length, start: { x: sx, y: sy }, startDir: dir };
+}
+function buildF1() { const k = parseMap(F1_ROWS, 'f1', 8, 11, 'up'); k.warps = { '7,10': { to: 'b1', x: 5, y: 1, dir: 'down' } }; return k; }
+function buildB1() { const k = parseMap(B1_ROWS, 'b1', 5, 1, 'down'); k.warps = { '5,1': { to: 'f1', x: 7, y: 10, dir: 'down' }, '12,11': { to: 'b2', x: 5, y: 2, dir: 'down' } }; return k; }
+function buildB2() { const k = parseMap(B2_ROWS, 'b2', 5, 2, 'down'); k.warps = { '5,2': { to: 'b1', x: 12, y: 11, dir: 'up' } }; return k; }
+
+// ============================== 探索スポット（=将来のYAMLスキーマ原型） =====
+// states は上から順に when を評価し、最初に一致したものを採用する。
+const SPOT = {
+  '1': {
+    name: '司書の机', map: 'f1',
+    states: [
+      {
+        text: '机上の当直日誌。最後の記述は三日前——「B2の空気が変わった。石扉の刻印が、昨日と違う」。筆跡はそこで途切れている。',
+        gives: 'diary', mythos: 0, once: true,
+      },
+      { text: '日誌の続きはない。ページはそこで終わっている。', once: false },
+    ],
+  },
+  '2': {
+    name: '目録カード棚', map: 'f1',
+    states: [
+      {
+        when: c => c.has('slip'),
+        text: '借出票の請求番号を目録に当てる。該当は B1 の施錠書棚——「Cthäat Aquadingen 断簡」。閲覧には司書の鍵が要る。',
+        gives: 'callnum', unlocks: 'shelf', once: true,
+      },
+      { text: '厖大なカードの海。当たりをつける手がかりがなければ、一晩では終わらない。', once: false },
+    ],
+  },
+  '3': {
+    name: '書見台', map: 'f1',
+    states: [
+      {
+        when: c => c.has('page'),
+        text: '破れた頁を書見台の灯にかざす。透かしに、印刷ではない線が浮く。潮位表に似た数列と、閉じるための一句。',
+        gives: 'seal', mythos: 4,
+        san: { loss: [1, 6], label: '読めてしまったこと' },
+        once: true,
+      },
+      { text: '黄ばんだ書見台。硝子の下に何も挟まっていない。何か薄いものを載せれば読めそうだ。', once: false },
+    ],
+  },
+  '4': {
+    name: '玄関', map: 'f1',
+    states: [
+      { text: '内側から施錠されている。鍵は司書が持っていた——そしてその司書は、B1で死んでいた。夜明けまで、ここからは出られない。', once: false },
+    ],
+  },
+  '5': {
+    name: '貸出記録', map: 'b1',
+    states: [
+      {
+        text: '床に落ちた借出票。日付は司書の死んだ日。請求番号だけが読め、書名の欄は黒く塗り潰されている。',
+        gives: 'slip', once: true,
+      },
+      { text: '塗り潰しの下は、何度こすっても読めない。', once: false },
+    ],
+  },
+  '6': {
+    name: '発見現場', map: 'b1',
+    states: [
+      {
+        text: '床のチョーク跡。司書はここで、書架を見上げる姿勢のまま死んでいた。外傷はない。跡の内側の床板だけが、ひどく乾いている。',
+        gives: 'scene', mythos: 1,
+        san: { loss: [0, 3], label: '乾いた床' },
+        once: true,
+      },
+      { text: 'チョーク跡。床板の乾きは、今も広がっていない。', once: false },
+    ],
+  },
+  '7': {
+    name: '破れた頁', map: 'b1',
+    states: [
+      {
+        text: '書架の隙間に、一枚だけ挟まっていた。判読できる語は三つ——「潮」「名」「還れ」。紙は乾いているのに、指に湿りが移る。',
+        gives: 'page', mythos: 1,
+        san: { loss: [0, 2], label: '指に移る湿り' },
+        once: true,
+      },
+      { text: 'ほかの隙間には何もない。', once: false },
+    ],
+  },
+  '8': {
+    name: '施錠書棚', map: 'b1',
+    states: [
+      {
+        when: c => c.has('callnum'),
+        text: '硝子扉の中の断簡。写本者は、それを「名で呼べば潮へ還る」ものとして書いている。名は音写でのみ残されていた。読み上げれば、二度と忘れられない。',
+        gives: 'name', mythos: 5,
+        san: { loss: [1, 8], label: '名を知ること' },
+        unlocks: 'stair', once: true,
+      },
+      { text: '施錠されている。中身が何かを知らなければ、壊してまで開ける気にはなれない。', once: false },
+    ],
+  },
+  '9': {
+    name: '石扉の刻印', map: 'b2',
+    states: [
+      {
+        when: c => c.has('diary'),
+        text: '日誌の記述と照合する。刻印は確かに増えている——一日にひとつずつ。今日の分は、まだ濡れている。',
+        gives: 'carving', mythos: 2,
+        san: { loss: [1, 4], label: '増えていく刻印' },
+        once: true,
+      },
+      { text: '石の扉に、細かい刻印が並んでいる。意味も、増減も、比べるものがなければ分からない。', once: false },
+    ],
+  },
+  'A': {
+    name: '祭壇', map: 'b2',
+    states: [
+      {
+        text: '書庫の最奥に、書架ではないものが据えてある。石。海水の環。潮の匂いが、地下二階まで届いている。',
+        gives: 'altar', mythos: 2,
+        san: { loss: [1, 5], label: '地下の潮' },
+        once: true,
+      },
+      { text: '環の水位は、さっきより少しだけ高い。', once: false },
+    ],
+  },
+  'B': {
+    name: '最奥', map: 'b2',
+    states: [{ text: '', finale: true, once: false }],
+  },
+};
+
+// ============================== 状態 ========================================
+const SAN_START = 55, MYTHOS_START = 0;
+const S = {
+  scene: 'title', tick: 0,
+  player: { x: 8, y: 11, fx: 128, fy: 176, tx: 8, ty: 11, dir: 'up', moving: false },
+  cam: { x: 0, y: 0 }, map: null, mapKey: 'f1',
+  hp: 22, hpMax: 22,
+  san: SAN_START, sanStart: SAN_START, mythos: MYTHOS_START,
+  sanLostTotal: 0, indefinite: false,
+  shaken: 0,                       // 一時的狂気「震え」: 次のSANチェックに -10
+  clues: new Set(), flags: new Set(), used: new Set(),
+  time: 16, timeMax: 16,
+};
+function sanMax() { return 99 - S.mythos; }
+function resetParty() {
+  S.hp = 22; S.san = SAN_START; S.sanStart = SAN_START; S.mythos = MYTHOS_START;
+  S.sanLostTotal = 0; S.indefinite = false; S.shaken = 0;
+  S.clues = new Set(); S.flags = new Set(); S.used = new Set(); S.pendingTemp = false;
+  S.time = S.timeMax;
+}
+function loadMap(key, x, y, dir) {
+  S.mapKey = key; S.map = MAPS[key];
+  const p = S.player;
+  p.x = p.tx = (x !== undefined ? x : S.map.start.x);
+  p.y = p.ty = (y !== undefined ? y : S.map.start.y);
+  p.fx = p.x * TILE; p.fy = p.y * TILE;
+  p.dir = dir || S.map.startDir; p.moving = false;
+  centerCam();
+}
+function tileAt(x, y) { const m = S.map.m; if (y < 0 || x < 0 || y >= S.map.H || x >= S.map.W) return '#'; return m[y][x]; }
+function blocked(x, y) { const t = tileAt(x, y); if (WALK.has(t)) return false; return !(t === 'S' || t === 'T'); }
+function centerCam() {
+  const p = S.player, mw = S.map.W * TILE, mh = S.map.H * TILE;
+  S.cam.x = mw <= 256 ? -(256 - mw) / 2 : Math.max(0, Math.min(mw - 256, p.fx + 8 - 128));
+  S.cam.y = mh <= 224 ? -(224 - mh) / 2 : Math.max(0, Math.min(mh - 224, p.fy + 8 - 112));
+}
+
+// ============================== 描画 ========================================
+function drawTile(t, x, y, tk) {
+  if (t === '#') { wall(x, y); return; }
+  floor(x, y);
+  if (t === 'b') shelf(x, y);
+  else if (t === 'S' || t === 'T') stair(x, y);
+  else if (SPOT[t]) spotMark(x, y, t, tk);
+}
+function wall(x, y) {
+  px(x, y, 16, 16, '#3a3128');
+  g.fillStyle = '#463c30'; g.fillRect(x + 1, y + 1, 6, 6); g.fillRect(x + 9, y + 8, 6, 6);
+  g.fillStyle = '#2a231c'; g.fillRect(x, y + 7, 16, 1);
+}
+function floor(x, y) {
+  px(x, y, 16, 16, '#5b4a36');
+  g.fillStyle = '#654f3a'; g.fillRect(x, y + 4, 16, 3); g.fillRect(x, y + 11, 16, 2);
+  g.fillStyle = '#4c3d2c'; g.fillRect(x + 7, y, 1, 16);
+}
+function shelf(x, y) {
+  px(x, y + 1, 16, 15, '#4a3524');
+  g.fillStyle = '#33241a'; g.fillRect(x, y + 6, 16, 2); g.fillRect(x, y + 12, 16, 2);
+  const cols = ['#7a4a3a', '#5a5a7a', '#6a6a4a', '#7a6a4a', '#4a5a5a'];
+  for (let i = 0; i < 7; i++) { g.fillStyle = cols[(x + y + i) % 5]; g.fillRect(x + 1 + i * 2, y + 2, 2, 4); }
+  for (let i = 0; i < 7; i++) { g.fillStyle = cols[(x + y + i + 2) % 5]; g.fillRect(x + 1 + i * 2, y + 8, 2, 4); }
+}
+function stair(x, y) {
+  px(x, y, 16, 16, '#2a231c');
+  g.fillStyle = '#54453a'; g.fillRect(x + 2, y + 11, 12, 3); g.fillRect(x + 4, y + 7, 8, 3); g.fillRect(x + 6, y + 3, 4, 3);
+}
+function spotMark(x, y, t, tk) {
+  const done = S.used.has(t);
+  if (t === 'B') { g.fillStyle = '#101018'; g.fillRect(x + 2, y + 2, 12, 12); g.fillStyle = (tk >> 4) % 2 ? '#3a5a7a' : '#25405a'; g.fillRect(x + 5, y + 5, 6, 6); return; }
+  if (t === 'A') { g.fillStyle = '#6a6a72'; g.fillRect(x + 2, y + 5, 12, 9); g.fillStyle = '#2f5e6a'; g.fillRect(x + 4, y + 6, 8, 3); return; }
+  if (t === '9') { g.fillStyle = '#7a7570'; g.fillRect(x + 1, y + 1, 14, 14); g.fillStyle = '#4a4540'; for (let i = 0; i < 4; i++) g.fillRect(x + 3, y + 3 + i * 3, 10, 1); return; }
+  if (t === '4') { g.fillStyle = '#3a2a1c'; g.fillRect(x + 1, y, 14, 16); g.fillStyle = '#c8a84a'; g.fillRect(x + 11, y + 8, 2, 2); return; }
+  if (t === '8') { g.fillStyle = '#4a3524'; g.fillRect(x, y + 1, 16, 15); g.fillStyle = '#8fa8b8'; g.globalAlpha = .5; g.fillRect(x + 2, y + 3, 12, 10); g.globalAlpha = 1; g.fillStyle = '#c8a84a'; g.fillRect(x + 7, y + 8, 2, 2); return; }
+  // 卓上・床置きの調査物
+  g.fillStyle = done ? '#5a5048' : '#8a7a5a';
+  g.fillRect(x + 3, y + 6, 10, 7);
+  g.fillStyle = done ? '#4a4038' : '#c8bc98'; g.fillRect(x + 4, y + 4, 8, 4);
+  if (!done && (tk >> 4) % 2) { g.fillStyle = '#ffe08a'; g.fillRect(x + 7, y + 2, 2, 2); }
+}
+const PAL = { coat: '#4a4a56', coatd: '#33333d', hair: '#3a2a1c', skin: '#e8c49a', boot: '#22201c' };
+function drawHero(x, y, dir, step) {
+  const oy = y + (step ? 1 : 0);
+  px(x + 4, oy + 1, 8, 4, PAL.hair);
+  px(x + 5, oy + 4, 6, 3, PAL.skin);
+  if (dir !== 'up') { px(x + 6, oy + 5, 1, 1, '#221'); px(x + 9, oy + 5, 1, 1, '#221'); }
+  px(x + 4, oy + 7, 8, 6, PAL.coat); px(x + 4, oy + 10, 8, 3, PAL.coatd);
+  px(x + 3, oy + 8, 1, 4, PAL.coatd); px(x + 12, oy + 8, 1, 4, PAL.coatd);
+  const s = step ? 1 : -1;
+  px(x + 5, oy + 13, 2, 3 - (s > 0 ? 1 : 0), PAL.boot);
+  px(x + 9, oy + 13, 2, 3 - (s < 0 ? 1 : 0), PAL.boot);
+}
+function lampLight() {                       // 手提げランプ: 周囲以外を落とす
+  const p = S.player, cx = Math.round(p.fx) - S.cam.x + 8, cy = Math.round(p.fy) - S.cam.y + 8;
+  const r = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 76 : 64);
+  const gr = g.createRadialGradient(cx, cy, r * 0.35, cx, cy, r);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,6,0.82)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+}
+function draw() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 224);
+  if (S.scene === 'battle') { drawBattle(); return; }
+  if (S.scene === 'title' || !S.map) return;
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    drawTile(S.map.m[ty][tx], tx * TILE - cx, ty * TILE - cy, S.tick);
+  }
+  const p = S.player;
+  drawHero(Math.round(p.fx) - cx, Math.round(p.fy) - cy, p.dir, p.moving ? ((S.tick >> 3) % 2) : 0);
+  lampLight();
+}
+function drawBattle() {
+  const gr = g.createLinearGradient(0, 0, 0, 224);
+  gr.addColorStop(0, '#05070f'); gr.addColorStop(1, '#141a26');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+  if (!B) return;
+  const f = B.foes[0]; if (!f || !f.alive) return;
+  const cx = 128, s = 2.6, w = (a, b, c, d, col) => px(cx + a * s, 140 + b * s, c * s, d * s, col);
+  w(-8, -26, 16, 22, '#141c26');
+  g.globalAlpha = .45; w(-11, -30, 22, 30, '#223a52'); g.globalAlpha = 1;
+  w(-5, -22, 3, 3, '#cfe8f0'); w(2, -22, 3, 3, '#cfe8f0');
+  w(-4.2, -21.2, 1.4, 1.4, '#0a1418'); w(2.8, -21.2, 1.4, 1.4, '#0a1418');
+  for (let i = 0; i < 5; i++) w(-7 + i * 3, -6, 2, 6 + (i % 3) * 2, '#1a2634');
+  g.globalAlpha = .3; w(-13, -34, 26, 36, '#3a6a8a'); g.globalAlpha = 1;
+}
+
+// ============================== 会話 ========================================
+let dlgQ = null;
+function dialogue(name, text, choices) {
+  S.scene = 'dialogue'; dlgQ = { name, text, choices, typed: 0, done: false, sel: 0 };
+  const el = document.getElementById('dlg'); el.style.display = 'block';
+  const dn = document.getElementById('dName');
+  dn.textContent = name || ''; dn.style.display = name ? 'block' : 'none';
+  document.getElementById('dText').textContent = '';
+  document.getElementById('choices').style.display = 'none';
+}
+function typeDialogue() {
+  if (!dlgQ || dlgQ.done) return;
+  if (dlgQ.typed < dlgQ.text.length) {
+    dlgQ.typed += 1;
+    document.getElementById('dText').textContent = dlgQ.text.slice(0, dlgQ.typed);
+    if (dlgQ.typed >= dlgQ.text.length) { dlgQ.done = true; showChoices(); }
+  }
+}
+function showChoices() {
+  if (!dlgQ || !dlgQ.choices) return;
+  const el = document.getElementById('choices'); el.innerHTML = ''; dlgQ.sel = 0;
+  dlgQ.choices.forEach((c, i) => {
+    const d = document.createElement('div'); d.className = 'opt' + (i === 0 ? ' on' : '');
+    d.textContent = c.label;
+    d.onclick = () => { dlgQ.sel = i; renderChoices(); chooseDialogue(); };
+    el.appendChild(d);
+  });
+  el.style.display = 'block';
+}
+function renderChoices() {
+  const el = document.getElementById('choices');
+  [...el.children].forEach((c, i) => c.className = 'opt' + (i === dlgQ.sel ? ' on' : ''));
+}
+function advanceDialogue() {
+  if (!dlgQ) return;
+  if (!dlgQ.done) { dlgQ.typed = dlgQ.text.length; document.getElementById('dText').textContent = dlgQ.text; dlgQ.done = true; showChoices(); return; }
+  if (dlgQ.choices) { chooseDialogue(); return; }
+  closeDialogue();
+}
+function chooseDialogue() { const c = dlgQ.choices[dlgQ.sel]; closeDialogue(); c.go && c.go(); }
+function closeDialogue() {
+  document.getElementById('dlg').style.display = 'none';
+  document.getElementById('choices').style.display = 'none';
+  dlgQ = null; if (S.scene === 'dialogue') S.scene = 'map';
+}
+
+// ============================== ダイス ======================================
+let ROLL = null;
+function showPips(el, n) {
+  el.innerHTML = '';
+  const pos = { 1: [[50, 50]], 2: [[25, 25], [75, 75]], 3: [[25, 25], [50, 50], [75, 75]], 4: [[25, 25], [75, 25], [25, 75], [75, 75]], 5: [[25, 25], [75, 25], [50, 50], [25, 75], [75, 75]], 6: [[25, 22], [75, 22], [25, 50], [75, 50], [25, 78], [75, 78]] }[n];
+  pos.forEach(([x, y]) => { const p = document.createElement('div'); p.className = 'p'; p.style.left = (x - 9) + '%'; p.style.top = (y - 9) + '%'; el.appendChild(p); });
+}
+function showNum(el, n, label) {
+  el.innerHTML = '';
+  const d = document.createElement('div'); d.className = 'n'; d.textContent = n; el.appendChild(d);
+  if (label) { const l = document.createElement('div'); l.className = 'lbl'; l.textContent = label; el.appendChild(l); }
+}
+function renderDice(v) {                       // v: {kind:'d6',dc:[a,b]} | {kind:'d100',t,o}
+  const w = document.getElementById('dice'); w.style.display = 'flex';
+  const e1 = document.getElementById('d1'), e2 = document.getElementById('d2');
+  if (v.kind === 'd100') { showNum(e1, v.t * 10, '10の位'); showNum(e2, v.o, '1の位'); }
+  else { showPips(e1, v.dc[0]); showPips(e2, v.dc[1]); }
+}
+function hideDice() {
+  const w = document.getElementById('dice'); w.style.display = 'none'; w.classList.remove('shake');
+  document.getElementById('d1').classList.remove('roll'); document.getElementById('d2').classList.remove('roll');
+}
+function animateDice(final, onDone) {
+  const w = document.getElementById('dice'); w.style.display = 'flex'; w.classList.add('shake');
+  document.getElementById('d1').classList.add('roll'); document.getElementById('d2').classList.add('roll');
+  ROLL = { t: 0, dur: 24, settle: 16, final, onDone };
+  renderDice(final.kind === 'd100' ? { kind: 'd100', t: d10(), o: d10() } : { kind: 'd6', dc: [d6(), d6()] });
+}
+function tickRoll() {
+  if (!ROLL) return;
+  ROLL.t++;
+  if (ROLL.t < ROLL.dur) {
+    if (ROLL.t % 2 === 0) renderDice(ROLL.final.kind === 'd100' ? { kind: 'd100', t: d10(), o: d10() } : { kind: 'd6', dc: [d6(), d6()] });
+  } else if (ROLL.t === ROLL.dur) {
+    renderDice(ROLL.final);
+    document.getElementById('dice').classList.remove('shake');
+    document.getElementById('d1').classList.remove('roll'); document.getElementById('d2').classList.remove('roll');
+  } else if (ROLL.t >= ROLL.dur + ROLL.settle) { const cb = ROLL.onDone; ROLL = null; cb && cb(); }
+}
+function roll2d6(mod, target) {
+  const dc = [d6(), d6()], sum = dc[0] + dc[1];
+  const crit = sum === 12, fumble = sum === 2, total = sum + mod;
+  return { kind: 'd6', dc, sum, crit, fumble, total, success: crit || (!fumble && total >= target), mod, target };
+}
+
+// ============================== SAN（CoC 7版準拠） ==========================
+// 1d100 ロールアンダー。喪失は「成功/失敗」。上限は 99 − クトゥルフ神話技能。
+function sanCheck(spec, headline, body, after) {
+  const before = S.san;
+  const eff = Math.max(1, before - (S.shaken ? 10 : 0));
+  const r = d100();
+  const ok = r.v <= eff;
+  // loss は CoC の「成功/失敗」表記。loss[1] = N は 1dN を意味する。
+  const lost = ok ? spec.loss[0] : (spec.loss[1] > 0 ? 1 + Math.floor(Math.random() * spec.loss[1]) : 0);
+  animateDice({ kind: 'd100', t: r.t, o: r.o }, () => {
+    const shakeNote = S.shaken ? `（震え -10 → 目標${eff}）` : '';
+    S.shaken = 0;
+    const line = `1d100 = ${r.v} ／ 目標 SAN ${before}${shakeNote} → ${ok ? '成功' : '失敗'}`;
+    applySanLoss(lost);
+    const tail = lost ? ` 正気度が ${lost} 減った。（SAN ${S.san}/${sanMax()}）` : ' 正気度は削られなかった。';
+    const nxt = [];
+    if (S.san <= 0) nxt.push({ label: '……', go: () => { hideDice(); endGame('mad'); } });
+    else nxt.push({ label: '続ける', go: () => { hideDice(); afterSan(after); } });
+    dialogue(headline, `${body} ${line}。${tail}`, nxt);
+  });
+}
+function applySanLoss(n) {
+  if (!n) return;
+  S.san = Math.max(0, S.san - n);
+  S.sanLostTotal += n;
+  if (n >= 5) S.pendingTemp = true;                            // 1回で5点以上 → 一時的狂気
+  if (!S.indefinite && S.sanLostTotal >= Math.floor(S.sanStart / 5)) S.indefinite = true;  // 累計1/5 → 不定の狂気
+}
+const TEMP_MADNESS = [
+  { name: '失神', text: 'H の膝が抜けた。次に気づいたとき、蝋燭が一本ぶん短くなっている。', apply: () => { S.time = Math.max(0, S.time - 2); } },
+  { name: '震え', text: '指が言うことを聞かない。次に何かを直視するとき、目を逸らせないだろう。', apply: () => { S.shaken = 1; } },
+  { name: '幻聴', text: '書架の向こうで、誰かが同じ頁を繰り返し繰っている。振り返っても、誰もいない。', apply: () => { S.flags.add('hallu'); } },
+];
+function afterSan(after) {
+  if (S.pendingTemp) {
+    S.pendingTemp = false;
+    const m = TEMP_MADNESS[Math.floor(Math.random() * TEMP_MADNESS.length)];
+    m.apply(); updateHud();
+    dialogue('一時的狂気：' + m.name, m.text, [{ label: '続ける', go: () => { after && after(); } }]);
+    return;
+  }
+  after && after();
+}
+function gainMythos(n) {
+  if (!n) return;
+  S.mythos += n;
+  if (S.san > sanMax()) S.san = sanMax();     // 知るほど、戻れる上限が下がる
+}
+
+// ============================== 探索 ========================================
+function pickState(sp) {
+  for (const st of sp.states) { if (!st.when || st.when(S.clues, S)) return st; }
+  return sp.states[sp.states.length - 1];
+}
+function investigate(t) {
+  const sp = SPOT[t]; if (!sp) return;
+  if (t === 'B') { finale(); return; }
+  const st = pickState(sp);
+  if (st.once && S.used.has(t)) {
+    const alt = sp.states[sp.states.length - 1];
+    dialogue(sp.name, alt.text || '……ここで得るものは、もうない。'); return;
+  }
+  if (st.once) {
+    S.used.add(t);
+    if (st.gives) S.clues.add(st.gives);
+    if (st.unlocks) S.flags.add(st.unlocks);
+    if (st.mythos) gainMythos(st.mythos);
+    spendTime();
+  }
+  const body = S.flags.has('hallu') && st.once
+    ? st.text + '（——読み終えた瞬間、その文が本当にそう書かれていたか、自信が持てない。）'
+    : st.text;
+  updateHud();
+  if (st.san) { sanCheck(st.san, sp.name, body, null); return; }
+  dialogue(sp.name, body);
+}
+function spendTime() {
+  S.time = Math.max(0, S.time - 1);
+  updateHud();
+}
+function updateHud() {
+  document.getElementById('prepN').textContent =
+    `${S.time} ／ SAN ${S.san}/${sanMax()} ／ 神話 ${S.mythos}`;
+}
+
+// ============================== 移動 ========================================
+const DIRV = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+function tryMove(dir) {
+  const p = S.player; if (p.moving) return; p.dir = dir;
+  const [dx, dy] = DIRV[dir], nx = p.x + dx, ny = p.y + dy;
+  if (blocked(nx, ny)) return;
+  p.tx = nx; p.ty = ny; p.moving = true;
+}
+function updateMove() {
+  const p = S.player; if (!p.moving) return;
+  const gx = p.tx * TILE, gy = p.ty * TILE, spd = 2;
+  p.fx += Math.sign(gx - p.fx) * spd; p.fy += Math.sign(gy - p.fy) * spd;
+  if (Math.abs(gx - p.fx) < spd) p.fx = gx;
+  if (Math.abs(gy - p.fy) < spd) p.fy = gy;
+  centerCam();
+  if (p.fx === gx && p.fy === gy) { p.x = p.tx; p.y = p.ty; p.moving = false; onStep(); }
+}
+function onStep() {
+  const w = S.map.warps && S.map.warps[S.player.x + ',' + S.player.y];
+  if (!w) return;
+  if (w.to === 'b2' && !S.flags.has('stair')) {
+    dialogue('下り階段', '踊り場から先は、灯が届かない。降りるべき理由が——名前が、まだない。'); return;
+  }
+  loadMap(w.to, w.x, w.y, w.dir);
+  const cap = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' }[w.to];
+  dialogue(cap, w.to === 'b2' ? '空気が変わった。潮の匂いが、地下二階まで届いている。' : '');
+}
+function interact() {
+  const p = S.player, [dx, dy] = DIRV[p.dir], tx = p.x + dx, ty = p.y + dy;
+  const t = tileAt(tx, ty);
+  if (SPOT[t]) { investigate(t); return; }
+  if (t === 'b') { dialogue('書架', '請求番号順。目当てが分からなければ、ただの壁だ。'); return; }
+}
+
+// ============================== 終盤 ========================================
+function finale() {
+  const c = S.clues;
+  const opts = [];
+  if (c.has('seal')) opts.push({ label: '封じの一句を唱える', go: () => endGame('seal') });
+  if (c.has('name')) opts.push({ label: '名を呼ぶ', go: () => endGame('name') });
+  opts.push({ label: '灯を掲げて対峙する', go: () => startBattle() });
+  opts.push({ label: '引き返す', go: () => { } });
+  const known = [...c].length;
+  dialogue('最奥',
+    `書架の切れ目に、書架でないものが立っている。頁を繰る音がして、繰るための手がない。${known >= 5 ? '——H には、それが何であるかの見当がついている。' : '——H には、それが何であるかが分からない。'}`,
+    opts);
+}
+let B = null;
+function startBattle() {
+  S.scene = 'battle';
+  B = { foes: [{ name: '書架のもの', hp: 20, hpMax: 20, atk: 2, dmg: [3, 7], target: 9, alive: true }], state: 'menu', sel: 0, msgQ: [], onMsgEnd: null };
+  hideAll();
+  document.getElementById('bStatus').style.display = 'block';
+  document.getElementById('foes').style.display = 'block';
+  renderFoes(); showMenu(); renderStatus();
+}
+function renderFoes() {
+  const c = document.getElementById('foes'); c.innerHTML = '';
+  B.foes.forEach((f, i) => {
+    const d = document.createElement('div'); d.className = 'foe'; d.dataset.i = i;
+    d.style.left = '50%'; d.style.top = '20%';
+    d.innerHTML = `<div class="fn">${f.name}</div><div class="fbar"><i></i></div><div class="fhp"></div>`;
+    c.appendChild(d);
+  });
+  updateFoes();
+}
+function updateFoes() {
+  const c = document.getElementById('foes'); if (!B) return;
+  [...c.children].forEach(d => {
+    const f = B.foes[+d.dataset.i], p = Math.max(0, f.hp / f.hpMax * 100);
+    d.querySelector('.fbar i').style.width = p + '%';
+    d.querySelector('.fhp').textContent = `HP ${Math.max(0, f.hp)}/${f.hpMax}`;
+    d.style.opacity = f.alive ? 1 : 0.2;
+  });
+}
+const MENU = [{ k: 'attack', t: 'たたかう' }, { k: 'flee', t: 'にげる' }];
+function showMenu() {
+  B.state = 'menu';
+  const el = document.getElementById('bMenu'); el.style.display = 'block';
+  document.getElementById('bMsg').style.display = 'none';
+  document.getElementById('dice').style.display = 'none';
+  B.sel = 0; renderMenu();
+}
+function renderMenu() {
+  const el = document.getElementById('bMenu'); el.innerHTML = '';
+  MENU.forEach((m, i) => {
+    const d = document.createElement('div');
+    d.className = 'opt' + (i === B.sel ? ' on' : '');
+    d.textContent = m.t;
+    d.onclick = () => { B.sel = i; renderMenu(); chooseMenu(); };
+    el.appendChild(d);
+  });
+}
+function renderStatus() {
+  const el = document.getElementById('bStatus');
+  const hpp = Math.max(0, S.hp / S.hpMax * 100), sp = Math.max(0, S.san / sanMax() * 100);
+  el.innerHTML = `<div class="cap">H（調査員）</div>` +
+    `HP ${S.hp}/${S.hpMax}<div class="bar"><i style="width:${hpp}%;background:${hpp < 30 ? '#e05050' : '#40c040'}"></i></div>` +
+    `SAN ${S.san}/${sanMax()}<div class="bar"><i style="width:${sp}%;background:${sp < 30 ? '#b060e0' : '#4080e0'}"></i></div>` +
+    `神話技能 ${S.mythos}`;
+}
+function chooseMenu() {
+  const k = MENU[B.sel].k;
+  if (k === 'flee') { battleMsg(['灯を落とし、階段へ走った。'], () => { hideBattleUI(); B = null; endGame('flee'); }); return; }
+  doAttack();
+}
+function doAttack() {
+  document.getElementById('bMenu').style.display = 'none';
+  const f = B.foes[0];
+  const hitmod = modOf(HERO_STR);
+  const r = roll2d6(hitmod, f.target);
+  const msgs = [`H は灯を叩きつけた！ 2D6${hitmod >= 0 ? '+' : ''}${hitmod} = ${r.total}（目標${f.target}）`];
+  let dmg = 0, kill = false;
+  if (r.fumble) msgs.push('ファンブル！ 灯が転がり、闇が広がる。');
+  else if (r.success) {
+    dmg = Math.max(1, d6() + modOf(HERO_STR)); if (r.crit) { dmg *= 2; msgs.push('会心！'); }
+    msgs.push(`${f.name}に ${dmg} のダメージ！`);
+    kill = (f.hp - dmg) <= 0; if (kill) msgs.push(`${f.name}は 形を失った。`);
+  } else msgs.push('手応えがない。');
+  animateDice(r, () => {
+    if (dmg) { f.hp -= dmg; if (kill) f.alive = false; updateFoes(); }
+    battleMsg(msgs, () => { hideDice(); if (kill) { hideBattleUI(); B = null; endGame('kill'); return; } enemyTurn(); });
+  });
+}
+function enemyTurn() {
+  const f = B.foes[0], r = roll2d6(f.atk, 8), acts = [];
+  if (r.success) {
+    const dmg = f.dmg[0] + Math.floor(Math.random() * (f.dmg[1] - f.dmg[0] + 1));
+    S.hp -= dmg; acts.push(`${f.name}が身を寄せた。H は ${dmg} のダメージ！`);
+    if (S.hp <= 0) S.hp = 0;
+  } else acts.push('それは、まだこちらを見ていない。');
+  battleMsg(acts, () => {
+    renderStatus();
+    if (S.hp <= 0) { battleMsg(['H は倒れた……'], () => { hideBattleUI(); B = null; endGame('dead'); }); return; }
+    showMenu();
+  });
+}
+function battleMsg(list, done) {
+  B.msgQ = list.slice(); B.onMsgEnd = done; B.state = 'msg';
+  document.getElementById('bMsg').style.display = 'block';
+  nextMsg();
+}
+function nextMsg() {
+  if (!B.msgQ.length) { const cb = B.onMsgEnd; B.onMsgEnd = null; document.getElementById('bMsg').style.display = 'none'; cb && cb(); return; }
+  document.getElementById('bMsgT').textContent = B.msgQ.shift();
+}
+
+// ============================== エンディング ================================
+const CLUE_TOTAL = Object.values(SPOT).reduce((n, sp) => n + sp.states.filter(st => st.gives).length, 0);
+const ENDINGS = {
+  seal: { win: true, ttl: '封印', sub: '一句が石に吸われ、頁を繰る音が止んだ。夜明けの光が、閲覧室の窓から届く。' },
+  name: { win: true, ttl: '送還', sub: 'H は名を呼んだ。それは潮へ還った。——名は、H の中に残った。' },
+  kill: { win: true, ttl: '破壊', sub: '形は失われた。だが石扉の刻印は、翌日もひとつ増えていた。' },
+  flee: { win: false, ttl: '生還', sub: '夜明けに扉は開いた。書庫は封鎖され、司書の死因は「心不全」と記録された。' },
+  dawn: { win: false, ttl: '夜明け', sub: '調べ足りないまま朝が来た。扉は開き、そして書庫は閉ざされた。' },
+  dead: { win: false, ttl: '行方不明', sub: '翌朝、閲覧室に灯だけが残されていた。' },
+  mad: { win: false, ttl: '永久的狂気', sub: 'H はもう、頁と潮の区別がつかない。' },
+};
+function endGame(key) {
+  hideAll(); hideDice();
+  const e = ENDINGS[key] || ENDINGS.dawn;
+  const found = S.clues.size;
+  const note = S.indefinite ? '（不定の狂気）' : '';
+  if (e.win) {
+    S.scene = 'win'; document.getElementById('winTtl') && (document.getElementById('winTtl').textContent = e.ttl);
+    document.getElementById('winSub').textContent = `${e.sub}　手がかり ${found}/${CLUE_TOTAL} ・ 神話技能 ${S.mythos} ${note}`;
+    show('win');
+  } else {
+    S.scene = 'over';
+    document.getElementById('overTtl').textContent = e.ttl;
+    document.getElementById('overSub').textContent = `${e.sub}　手がかり ${found}/${CLUE_TOTAL} ・ 神話技能 ${S.mythos} ${note}`;
+    show('over');
+  }
+}
+
+// ============================== 入力 ========================================
+const keys = {};
+function onKey(k, down) { if (down) { if (keys[k]) return; keys[k] = true; keyPress(k); } else keys[k] = false; }
+function keyPress(k) {
+  if (ROLL) return;
+  if (S.scene === 'title') { if (k === 'ok') startGame(); return; }
+  if (S.scene === 'win' || S.scene === 'over') { if (k === 'ok') { resetParty(); startGame(); } return; }
+  if (S.scene === 'dialogue') {
+    if (dlgQ && dlgQ.choices && dlgQ.done) {
+      if (k === 'up') { dlgQ.sel = (dlgQ.sel - 1 + dlgQ.choices.length) % dlgQ.choices.length; renderChoices(); return; }
+      if (k === 'down') { dlgQ.sel = (dlgQ.sel + 1) % dlgQ.choices.length; renderChoices(); return; }
+    }
+    if (k === 'ok') advanceDialogue();
+    return;
+  }
+  if (S.scene === 'battle') {
+    if (!B) return;
+    if (B.state === 'menu') {
+      if (k === 'up') { B.sel = (B.sel - 1 + MENU.length) % MENU.length; renderMenu(); }
+      else if (k === 'down') { B.sel = (B.sel + 1) % MENU.length; renderMenu(); }
+      else if (k === 'ok') chooseMenu();
+    } else if (B.state === 'msg' && k === 'ok') nextMsg();
+    return;
+  }
+  if (S.scene === 'map') {
+    if (k === 'ok') { interact(); return; }
+    if (['up', 'down', 'left', 'right'].includes(k)) tryMove(k);
+  }
+}
+function hideAll() { ['dlg', 'choices', 'bStatus', 'bMenu', 'bMsg', 'dice', 'prep', 'foes'].forEach(id => document.getElementById(id).style.display = 'none'); }
+function hideBattleUI() { ['bStatus', 'bMenu', 'bMsg', 'dice', 'foes'].forEach(id => document.getElementById(id).style.display = 'none'); }
+function show(id) { document.getElementById(id).style.display = 'flex'; }
+function hideFull(id) { document.getElementById(id).style.display = 'none'; }
+
+// ============================== boot ========================================
+let MAPS;
+function initMaps() { MAPS = { f1: buildF1(), b1: buildB1(), b2: buildB2() }; }
+function startGame() {
+  hideFull('title'); hideFull('over'); hideFull('win');
+  resetParty(); initMaps(); loadMap('f1'); S.scene = 'map';
+  document.getElementById('prep').style.display = 'block'; updateHud();
+  dialogue('1928年 ミスカトニック大学分館',
+    '閉架書庫で司書が死んだ。外傷はない。H に許されたのは一晩だけだ。玄関は内側から施錠されている——鍵は、死んだ司書が持っていた。');
+}
+
+const KMAP = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  w: 'up', s: 'down', a: 'left', d: 'right', z: 'ok', Z: 'ok', Enter: 'ok', ' ': 'ok', x: 'cancel', X: 'cancel', Escape: 'cancel'
+};
+addEventListener('keydown', e => { const k = KMAP[e.key]; if (k) { e.preventDefault(); onKey(k, true); } });
+addEventListener('keyup', e => { const k = KMAP[e.key]; if (k) onKey(k, false); });
+function bindTouch() {
+  document.querySelectorAll('#pad .k,#btns .b').forEach(el => {
+    const k = el.dataset.k;
+    const dn = e => { e.preventDefault(); onKey(k, true); }, up = e => { e.preventDefault(); onKey(k, false); };
+    el.addEventListener('touchstart', dn, { passive: false }); el.addEventListener('touchend', up, { passive: false });
+    el.addEventListener('mousedown', dn); el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+  });
+  if ('ontouchstart' in window) { document.getElementById('pad').style.display = 'block'; document.getElementById('btns').style.display = 'flex'; }
+}
+document.getElementById('screen').addEventListener('click', e => {
+  if (e.target.closest('#pad') || e.target.closest('#btns') || e.target.closest('.opt') || e.target.closest('a')) return;
+  if (['title', 'win', 'over', 'dialogue', 'battle'].includes(S.scene)) { onKey('ok', true); onKey('ok', false); }
+});
+function loop() {
+  S.tick++;
+  tickRoll();
+  if (S.scene === 'map' && !ROLL) {
+    updateMove();
+    if (!S.player.moving) for (const d of ['up', 'down', 'left', 'right']) if (keys[d]) { tryMove(d); break; }
+    if (S.time <= 0 && !S.flags.has('dawned')) { S.flags.add('dawned'); endGame('dawn'); }
+  }
+  if (S.scene === 'dialogue') typeDialogue();
+  draw();
+  requestAnimationFrame(loop);
+}
+// ============================== FXアダプタ: シナリオ3「閉架書庫の夜」 =========
+// コア(fx_core.js)が参照するシナリオ固有フック。他シナリオはこのファイルだけ差し替える。
+const FXA = {
+  // 環境光（青い闇）
+  ambient: () => 'rgb(18,22,46)',
+  // 影を落とすタイル: # 壁 / b 書架 / 9 帳簿棚 / 4 柱時計 / 8 陳列ケース / B 黒い机 / A 金庫
+  isOcc: (t) => t === '#' || t === 'b' || t === '9' || t === '4' || t === '8' || t === 'B' || t === 'A',
+  // 光源収集。先頭要素がプレイヤー光（影のキャスター）
+  lights() {
+    const out = [], p = S.player, T = FX.tune;
+    const pcx = Math.round(p.fx) - Math.round(S.cam.x) + 8, pcy = Math.round(p.fy) - Math.round(S.cam.y) + 8;
+    const base = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 78 : 66);
+    const fl = .97 + T.flickAmp * Math.sin(S.tick * T.flickSpd) + (T.flickAmp * .4) * Math.sin(S.tick * T.flickSpd * 2.7 + 2);
+    out.push({ x: pcx, y: pcy, r: base * fl, col: '255,214,150', core: .95 });
+    const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+    const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+    for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+      const tx = x0 + i, ty = y0 + j;
+      if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+      const t = S.map.m[ty][tx];
+      const sx = tx * TILE - cx + 8, sy = ty * TILE - cy + 8;
+      if (t === 'S' || t === 'T') { out.push({ x: sx, y: sy, r: 26, col: '150,190,255', core: .35 }); continue; }
+      if (!SPOT[t]) continue;
+      const done = S.used.has(t);
+      const f2 = (1 - T.spotAmp) + T.spotAmp * Math.sin(S.tick * T.spotSpd + tx * 3.1 + ty * 1.7);
+      out.push({ x: sx, y: sy, r: (done ? 20 : 36) * f2, col: '255,214,150', core: done ? .3 : T.spotCore });
+    }
+    return out;
+  },
+  // 正気度比（1=健全）。SAN連動色収差に使う
+  sanRatio: () => { const m = sanMax(); return Math.max(0, Math.min(1, m > 0 ? S.san / m : 0)); },
+  // 床バリエーション: ラップ対象の関数名（存在しない場合は null）
+  floorFn: 'floor',
+};
+
+// ============================== FX層（動的ライティング＋投影影＋ポストプロセス） =====
+// 方針: ゲーム本体の描画（256x224・手続きドット絵）には手を入れず、
+//       draw() の後段に「光・影・霧・塵・ブルーム・グレーディング」を重ねる。
+//       v3: プレイヤーのランプを遮蔽光源化し、本棚・壁・什器から動的な投影影を落とす（疑似3D）。
+//       Vキー / FXボタンで ON/OFF 切替（比較用）。
+const FX = { mode: 3, get on() { return this.mode > 0; }, tune: {
+  flickSpd: .04,    // ランプ明滅の速度（周期 約3秒）
+  flickAmp: .025,   // ランプ明滅の振れ幅
+  spotSpd:  .03,    // スポット明滅の速度
+  spotAmp:  .05,    // スポット明滅の振れ幅
+  glowAlpha:.5,     // グローの強さ
+  spotCore: .55,    // 未調査スポットの光量
+  bloomAlpha:.18,   // ブルームの強さ
+  dustSpd:  .02,    // 塵の瞬き速度
+  shadowSoft: 1.5,  // 影のぼかし(px)。0で硬い影
+  shadowLeak: .85,  // 影がプレイヤー光を遮る率（1=完全遮断。少し漏らすと柔らかい）
+  rimAlpha: .3,     // 光を向いた面の縁光（リムライト）の強さ。0で無効
+  tiltOn: true,     // チルトシフト単独トグル（DoFボタン / Bキー）
+  tiltAmount: .9,   // チルトシフト（ぼけ）の最大不透明度。0で無効
+  tiltBlur: 3.2,    // チルトシフトのぼかし量(px)
+  tiltBand: 26,     // ピント帯の半値幅(px)。プレイヤー画面Yを中心に±この範囲はシャープ
+  tiltFall: 34,     // ピント帯からボケ最大までの遷移幅(px)。小さいほど境界が急峻
+  aoAlpha: .4,      // 接地AO（遮蔽物の根元の暗がり）の濃さ。0で無効
+  specAlpha: .16,   // 濡れ床スペキュラ（光源下の縦ハイライト）の強さ。0で無効
+  specLenMax: 20,   // スペキュラ条の最大長(px)。光源半径に比例させず上限で抑える
+  specWMax: 2,      // スペキュラ条の幅の可変分上限(px)
+} };
+
+// --- 元関数の退避と差し替え -------------------------------------------------
+// 旧・単純ビネット（存在するシナリオのみ）: FX OFF 時のみ元の挙動に戻す
+const _lampOrig = (typeof lampLight === 'function') ? lampLight : null;
+if (_lampOrig) lampLight = function () { if (!FX.on) _lampOrig(); };
+
+// 床バリエーション: アダプタ指定の床関数をラップ（タイル座標シードの染み・木目ゆらぎ）
+if (FXA.floorFn && typeof globalThis !== 'undefined') { /* 関数バインディングはeval不可のため下で直接ラップ */ }
+const _floorOrig = (FXA.floorFn === 'floor' && typeof floor === 'function') ? floor : null;
+if (_floorOrig) floor = function (x, y) {
+  _floorOrig(x, y);
+  if (!FX.on) return;
+  const tx = Math.round((x + Math.round(S.cam.x)) / TILE), ty = Math.round((y + Math.round(S.cam.y)) / TILE);
+  const h = (((tx * 73856093) ^ (ty * 19349663)) >>> 0);
+  if (h % 7 === 0) { g.fillStyle = 'rgba(28,20,12,.35)'; g.fillRect(x + (h >> 3) % 10, y + (h >> 5) % 12, 3 + (h >> 7) % 3, 2); }
+  if (h % 5 === 0) { g.fillStyle = 'rgba(96,78,56,.45)'; g.fillRect(x + (h >> 4) % 13, y + (h >> 6) % 14, 2, 1); }
+  if (h % 13 === 0) { g.fillStyle = 'rgba(20,14,8,.3)'; g.fillRect(x + (h >> 6) % 12, y + 14, 3, 1); }
+};
+
+// --- オフスクリーンバッファ ---------------------------------------------------
+const _mkcv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const _Lcv = _mkcv(256, 224), _Lg = _Lcv.getContext('2d');   // ライトマップ(乗算)
+const _Pcv = _mkcv(256, 224), _Pg = _Pcv.getContext('2d');   // プレイヤー光（影マスク適用後）
+const _Scv = _mkcv(256, 224), _Sg = _Scv.getContext('2d');   // 投影影マスク
+const _Gcv = _mkcv(256, 224), _Gg = _Gcv.getContext('2d');   // グロー(加算)
+const _Tcv = _mkcv(256, 224), _Tg = _Tcv.getContext('2d');   // ブルーム作業用
+const _Ncv = _mkcv(256, 256), _Ng = _Ncv.getContext('2d');   // 霧ノイズ(タイル)
+const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグレイン
+const _Dcv = _mkcv(256, 224), _Dg = _Dcv.getContext('2d');   // チルトシフト作業用
+// チルトシフトの縦マスク（ピント帯=透明・外側=不透明）。焦点Yに追従して毎フレーム生成
+const _Mcv = _mkcv(1, 224), _Mg = _Mcv.getContext('2d');
+function _tiltMask(fy) {
+  const T = FX.tune, c = (v) => Math.max(0, Math.min(1, v / 224));
+  _Mg.clearRect(0, 0, 1, 224);
+  const gr = _Mg.createLinearGradient(0, 0, 0, 224);
+  const s0 = c(fy - T.tiltBand - T.tiltFall), s1 = c(fy - T.tiltBand);
+  const s2 = c(fy + T.tiltBand), s3 = c(fy + T.tiltBand + T.tiltFall);
+  gr.addColorStop(0, 'rgba(0,0,0,1)');
+  gr.addColorStop(s0, 'rgba(0,0,0,1)'); gr.addColorStop(s1, 'rgba(0,0,0,0)');
+  gr.addColorStop(s2, 'rgba(0,0,0,0)'); gr.addColorStop(s3, 'rgba(0,0,0,1)');
+  gr.addColorStop(1, 'rgba(0,0,0,1)');
+  _Mg.fillStyle = gr; _Mg.fillRect(0, 0, 1, 224);
+}
+
+// 霧: ソフト円ブロブの重ねで擬似バリューノイズを事前生成（四辺ラップ）
+(function () {
+  _Ng.fillStyle = '#000'; _Ng.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 240; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256, r = 10 + Math.random() * 30;
+    const gr = _Ng.createRadialGradient(x, y, 0, x, y, r);
+    const a = .05 + Math.random() * .08;
+    gr.addColorStop(0, 'rgba(255,255,255,' + a + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    _Ng.fillStyle = gr; _Ng.beginPath(); _Ng.arc(x, y, r, 0, 7); _Ng.fill();
+    if (x < 40) { _Ng.beginPath(); _Ng.arc(x + 256, y, r, 0, 7); _Ng.fill(); }
+    if (y < 40) { _Ng.beginPath(); _Ng.arc(x, y + 256, r, 0, 7); _Ng.fill(); }
+    if (x > 216) { _Ng.beginPath(); _Ng.arc(x - 256, y, r, 0, 7); _Ng.fill(); }
+    if (y > 216) { _Ng.beginPath(); _Ng.arc(x, y - 256, r, 0, 7); _Ng.fill(); }
+  }
+})();
+// グレイン: 一様ノイズ
+(function () {
+  const im = _Rg.createImageData(128, 128);
+  for (let i = 0; i < im.data.length; i += 4) { const v = 100 + (Math.random() * 100 | 0); im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  _Rg.putImageData(im, 0, 0);
+})();
+
+// --- 塵（光の中を漂うパーティクル） ------------------------------------------
+const _DUST = [];
+for (let i = 0; i < 52; i++) _DUST.push({
+  x: Math.random() * 256, y: Math.random() * 224,
+  vx: (Math.random() - .5) * .12, vy: -.02 + (Math.random() - .5) * .08,
+  ph: Math.random() * 6.28,
+});
+
+// --- 光源・遮蔽はアダプタ(FXA)が定義 -----------------------------------------
+const _fxLights = () => FXA.lights();
+
+// --- 投影影: プレイヤー光から遮蔽タイルの「裏側の辺」を遠方へ射影 ---------------
+function _castShadows(lx, ly, r) {
+  _Sg.clearRect(0, 0, 256, 224);
+  _Sg.fillStyle = '#000';
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  const EXT = r * 2.2, RR = (r + 26) * (r + 26);
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    if (!FXA.isOcc(S.map.m[ty][tx])) continue;
+    const sx = tx * TILE - cx, sy = ty * TILE - cy;
+    const dx = sx + 8 - lx, dy = sy + 8 - ly;
+    if (dx * dx + dy * dy > RR) continue;                       // 光の届かない遮蔽物は無視
+    // 4辺 [x1,y1,x2,y2,法線nx,ny] — 光から見て裏側の辺だけ射影する
+    const E = [[sx, sy, sx + 16, sy, 0, -1], [sx + 16, sy, sx + 16, sy + 16, 1, 0],
+               [sx + 16, sy + 16, sx, sy + 16, 0, 1], [sx, sy + 16, sx, sy, -1, 0]];
+    for (const [x1, y1, x2, y2, nx, ny] of E) {
+      const ex = (x1 + x2) / 2 - lx, ey = (y1 + y2) / 2 - ly;
+      if (ex * nx + ey * ny <= 0) continue;                     // 光を向いた辺はスキップ
+      let v1x = x1 - lx, v1y = y1 - ly, d1 = Math.hypot(v1x, v1y) || 1;
+      let v2x = x2 - lx, v2y = y2 - ly, d2 = Math.hypot(v2x, v2y) || 1;
+      _Sg.beginPath();
+      _Sg.moveTo(x1, y1); _Sg.lineTo(x2, y2);
+      _Sg.lineTo(x2 + v2x / d2 * EXT, y2 + v2y / d2 * EXT);
+      _Sg.lineTo(x1 + v1x / d1 * EXT, y1 + v1y / d1 * EXT);
+      _Sg.closePath(); _Sg.fill();
+    }
+  }
+}
+
+// --- リムライト: 光を向いた面の縁を 1px の暖色で照らす（疑似3Dの立体感） ---------
+function _rimLight(lx, ly, r) {
+  const T = FX.tune; if (T.rimAlpha <= 0) return;
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    if (!FXA.isOcc(S.map.m[ty][tx])) continue;
+    const sx = tx * TILE - cx, sy = ty * TILE - cy;
+    const E = [[sx, sy + .5, sx + 16, sy + .5, 0, -1], [sx + 15.5, sy, sx + 15.5, sy + 16, 1, 0],
+               [sx, sy + 15.5, sx + 16, sy + 15.5, 0, 1], [sx + .5, sy, sx + .5, sy + 16, -1, 0]];
+    for (const [x1, y1, x2, y2, nx, ny] of E) {
+      const ex = (x1 + x2) / 2 - lx, ey = (y1 + y2) / 2 - ly;
+      if (ex * nx + ey * ny >= 0) continue;                     // 光を向いた辺だけ
+      const d = Math.hypot(ex, ey);
+      const a = Math.max(0, 1 - d / r) * T.rimAlpha;
+      if (a < .02) continue;
+      g.strokeStyle = 'rgba(255,214,150,' + a.toFixed(3) + ')'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    }
+  }
+  g.restore();
+}
+
+function _wrapDraw(img, ox, oy, w, h) {           // タイル画像をスクロール込みで敷き詰め
+  ox = ((ox % w) + w) % w; oy = ((oy % h) + h) % h;
+  for (let y = -oy; y < 224; y += h) for (let x = -ox; x < 256; x += w) g.drawImage(img, x, y);
+}
+
+// --- ワールドFX（マップ描画の直後に実行） -------------------------------------
+function _fxWorld() {
+  const T = FX.tune, L = _fxLights(), pl = L[0], M = FX.mode;
+  // 投影影マスク（プレイヤー光のみが遮蔽される）… mode>=2
+  if (M >= 2) _castShadows(pl.x, pl.y, pl.r);
+  // 塵: 最寄り光源からの距離で減衰、明滅 … mode>=3
+  if (M >= 3) {
+  g.save();
+  for (const d of _DUST) {
+    d.x += d.vx + .05 * Math.sin(S.tick * .02 + d.ph); d.y += d.vy;
+    if (d.x < 0) d.x += 256; else if (d.x > 256) d.x -= 256;
+    if (d.y < 0) d.y += 224; else if (d.y > 224) d.y -= 224;
+    let a = 0;
+    for (const l of L) { const dx = d.x - l.x, dy = d.y - l.y, dd = dx * dx + dy * dy; if (dd < l.r * l.r) a = Math.max(a, (1 - Math.sqrt(dd) / l.r) * .55); }
+    if (a > 0.02) { g.globalAlpha = a * (.65 + .35 * Math.sin(S.tick * T.dustSpd + d.ph * 5)); g.fillStyle = '#ffe9c0'; g.fillRect(d.x | 0, d.y | 0, 1, 1); }
+  }
+  g.restore();
+  }
+  // プレイヤー光: 単体で描いてから影マスクで削る
+  _Pg.globalCompositeOperation = 'source-over';
+  _Pg.clearRect(0, 0, 256, 224);
+  {
+    const gr = _Pg.createRadialGradient(pl.x, pl.y, pl.r * .15, pl.x, pl.y, pl.r);
+    gr.addColorStop(0, 'rgba(255,214,150,' + pl.core + ')');
+    gr.addColorStop(.6, 'rgba(255,214,150,' + (pl.core * .45) + ')');
+    gr.addColorStop(1, 'rgba(255,214,150,0)');
+    _Pg.fillStyle = gr; _Pg.beginPath(); _Pg.arc(pl.x, pl.y, pl.r, 0, 7); _Pg.fill();
+    if (M >= 2) {
+      _Pg.globalCompositeOperation = 'destination-out';
+      _Pg.globalAlpha = Math.max(0, Math.min(1, T.shadowLeak));
+      try { _Pg.filter = 'blur(' + T.shadowSoft + 'px)'; } catch (e) { }
+      _Pg.drawImage(_Scv, 0, 0);
+      _Pg.filter = 'none'; _Pg.globalAlpha = 1; _Pg.globalCompositeOperation = 'source-over';
+    }
+  }
+  // ライトマップ: 青い闇の環境光 ＋ 影付きプレイヤー光 ＋ その他の小光源 → 乗算
+  _Lg.globalCompositeOperation = 'source-over';
+  _Lg.fillStyle = FXA.ambient(); _Lg.fillRect(0, 0, 256, 224);
+  _Lg.globalCompositeOperation = 'lighter';
+  _Lg.drawImage(_Pcv, 0, 0);
+  for (let k = 1; k < L.length; k++) {
+    const l = L[k];
+    const gr = _Lg.createRadialGradient(l.x, l.y, l.r * .15, l.x, l.y, l.r);
+    const c = 'rgba(' + (l.col || '255,214,150') + ',';
+    gr.addColorStop(0, c + l.core + ')'); gr.addColorStop(.6, c + (l.core * .45) + ')'); gr.addColorStop(1, c + '0)');
+    _Lg.fillStyle = gr; _Lg.beginPath(); _Lg.arc(l.x, l.y, l.r, 0, 7); _Lg.fill();
+  }
+  // 接地AO: 遮蔽物の直下が床なら、その上端に暗がりを敷く（静的・光源非依存）
+  if (M >= 2 && T.aoAlpha > 0) {
+    g.save(); g.globalCompositeOperation = 'multiply';
+    const ax0 = Math.floor(Math.round(S.cam.x) / TILE), ay0 = Math.floor(Math.round(S.cam.y) / TILE);
+    const acx = Math.round(S.cam.x), acy = Math.round(S.cam.y);
+    for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+      const tx = ax0 + i, ty = ay0 + j;
+      if (tx < 0 || ty < 0 || tx >= S.map.W || ty + 1 >= S.map.H) continue;
+      if (!FXA.isOcc(S.map.m[ty][tx]) || FXA.isOcc(S.map.m[ty + 1][tx])) continue;
+      const sx = tx * TILE - acx, sy = (ty + 1) * TILE - acy;
+      const gr = g.createLinearGradient(0, sy, 0, sy + 6);
+      gr.addColorStop(0, 'rgba(60,60,72,' + T.aoAlpha + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.fillRect(sx, sy, 16, 6);
+    }
+    g.restore();
+  }
+  g.save(); g.globalCompositeOperation = 'multiply'; g.drawImage(_Lcv, 0, 0); g.restore();
+  // 濡れ床スペキュラ: 各光源の下に縦のハイライト条（床材の艶）
+  if (M >= 3 && T.specAlpha > 0) {
+    g.save(); g.globalCompositeOperation = 'lighter';
+    for (const l of L) {
+      const len = Math.min(l.r * .3, T.specLenMax), w2 = 2 + Math.min(l.r * .03, T.specWMax);
+      const gr = g.createLinearGradient(0, l.y + 6, 0, l.y + 6 + len);
+      const c = 'rgba(' + (l.col || '255,214,150') + ',';
+      const a = T.specAlpha * l.core;
+      gr.addColorStop(0, c + a + ')'); gr.addColorStop(1, c + '0)');
+      g.fillStyle = gr;
+      g.beginPath(); g.moveTo(l.x - w2, l.y + 6); g.lineTo(l.x + w2, l.y + 6);
+      g.lineTo(l.x + w2 * .3, l.y + 6 + len); g.lineTo(l.x - w2 * .3, l.y + 6 + len);
+      g.closePath(); g.fill();
+    }
+    g.restore();
+  }
+  // リムライト（乗算の後に加算 → 光を向いた面の縁だけ持ち上がる）
+  if (M >= 2) _rimLight(pl.x, pl.y, pl.r);
+  // グロー: 光源コアをぼかして加算。プレイヤー影の内側は削る
+  _Gg.globalCompositeOperation = 'source-over';
+  _Gg.clearRect(0, 0, 256, 224);
+  for (const l of L) {
+    const rr = l.r * .55;
+    const gr = _Gg.createRadialGradient(l.x, l.y, 0, l.x, l.y, rr);
+    const c = 'rgba(' + (l.col || '255,190,110') + ',';
+    gr.addColorStop(0, c + (.5 * l.core) + ')'); gr.addColorStop(1, c + '0)');
+    _Gg.fillStyle = gr; _Gg.beginPath(); _Gg.arc(l.x, l.y, rr, 0, 7); _Gg.fill();
+  }
+  if (M >= 2) {
+    _Gg.globalCompositeOperation = 'destination-out';
+    _Gg.globalAlpha = .5; _Gg.drawImage(_Scv, 0, 0);
+    _Gg.globalAlpha = 1; _Gg.globalCompositeOperation = 'source-over';
+  }
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = T.glowAlpha;
+  try { g.filter = 'blur(3px)'; } catch (e) { }
+  g.drawImage(_Gcv, 0, 0); g.filter = 'none'; g.restore();
+  // 霧: 速度の異なる2層をスクリーン合成でスクロール … mode>=3
+  if (M >= 3) {
+  g.save(); g.globalCompositeOperation = 'screen';
+  g.globalAlpha = .09; _wrapDraw(_Ncv, S.tick * .18, S.tick * .06, 256, 256);
+  g.globalAlpha = .06; _wrapDraw(_Ncv, -S.tick * .10 + 80, S.tick * .03 + 40, 256, 256);
+  g.restore();
+  }
+}
+
+// --- ポストプロセス（毎フレーム最終段） ----------------------------------------
+function _fxPost() {
+  const T = FX.tune;
+  // ブルーム: 全画面をぼかし・彩度上げして加算
+  _Tg.clearRect(0, 0, 256, 224);
+  try { _Tg.filter = 'blur(2.2px) saturate(1.35) brightness(1.12)'; } catch (e) { }
+  _Tg.drawImage(cv, 0, 0); _Tg.filter = 'none';
+  g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = T.bloomAlpha; g.drawImage(_Tcv, 0, 0); g.restore();
+  // SAN連動の色収差: 正気度が下がるほど世界の輪郭がずれる（alpha は必ず 0 以上にクランプ）
+  const sr = FXA.sanRatio();
+  if (sr < .7) {
+    const k = (0.7 - sr) * 2.2;
+    const a = Math.max(0, Math.min(.12, .04 * k * (.75 + .25 * Math.sin(S.tick * .05))));
+    if (a > .004) {
+      g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = a;
+      g.drawImage(cv, 1, 0); g.drawImage(cv, -1, 0);
+      g.restore();
+    }
+  }
+  // カラーグレーディング: 中心=暖 / 周辺=冷 のソフトライト
+  g.save(); g.globalCompositeOperation = 'soft-light';
+  let gr = g.createRadialGradient(128, 112, 24, 128, 112, 195);
+  gr.addColorStop(0, 'rgba(255,196,120,.55)'); gr.addColorStop(1, 'rgba(30,50,110,.55)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224); g.restore();
+  // ビネット
+  g.save();
+  gr = g.createRadialGradient(128, 112, 92, 128, 112, 206);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(2,4,14,.5)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224); g.restore();
+  // フィルムグレイン
+  g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = .055;
+  _wrapDraw(_Rcv, (Math.random() * 128) | 0, (Math.random() * 128) | 0, 128, 128);
+  g.restore();
+  // チルトシフト（疑似被写界深度）: ピント帯をプレイヤーの画面Yに追従させ、外側をぼかす
+  if (T.tiltOn && T.tiltAmount > 0) {
+    let fy = 112;                                          // 既定=画面中央（戦闘など）
+    if (S.scene !== 'battle' && S.map && S.player)
+      fy = Math.round(S.player.fy) - Math.round(S.cam.y) + 8;
+    _tiltMask(Math.max(40, Math.min(184, fy)));
+    _Dg.globalCompositeOperation = 'source-over';
+    _Dg.clearRect(0, 0, 256, 224);
+    try { _Dg.filter = 'blur(' + T.tiltBlur + 'px)'; } catch (e) { }
+    _Dg.drawImage(cv, 0, 0); _Dg.filter = 'none';
+    _Dg.globalCompositeOperation = 'destination-in';       // マスクでぼけをピント帯の外に限定
+    _Dg.drawImage(_Mcv, 0, 0, 256, 224);
+    _Dg.globalCompositeOperation = 'source-over';
+    g.save(); g.globalAlpha = Math.max(0, Math.min(1, T.tiltAmount));
+    g.drawImage(_Dcv, 0, 0); g.restore();
+  }
+}
+
+// --- draw() のラップ ----------------------------------------------------------
+const _baseDraw = draw;
+draw = function () {
+  _baseDraw();
+  if (!FX.on) return;
+  const mapDrawn = S.scene !== 'battle' && S.scene !== 'title' && S.map;
+  if (mapDrawn) _fxWorld();
+  if (FX.mode >= 3 && (mapDrawn || S.scene === 'battle')) _fxPost();
+};
+
+// --- 切替（Vキー / 画面ボタン） -----------------------------------------------
+const _FX_LABELS = ['FX OFF', 'FX ライト', 'FX +影', 'FX 全部'];
+function _fxCycle() { FX.mode = (FX.mode + 1) % 4; _fxBadge(); }
+addEventListener('keydown', e => {
+  if ((e.key === 'v' || e.key === 'V') && !e.repeat) _fxCycle();
+  if ((e.key === 'b' || e.key === 'B') && !e.repeat) { FX.tune.tiltOn = !FX.tune.tiltOn; _fxBadge(); }
+});
+(function () {
+  const b = document.createElement('button');
+  b.id = 'fxBtn'; b.textContent = _FX_LABELS[FX.mode];
+  b.style.cssText = 'position:absolute;right:8px;top:8px;z-index:40;font:inherit;font-size:10px;'
+    + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
+  b.addEventListener('click', e => { e.stopPropagation(); _fxCycle(); });
+  document.getElementById('screen').appendChild(b);
+  const d = document.createElement('button');
+  d.id = 'dofBtn'; d.textContent = 'DoF ON';
+  d.style.cssText = 'position:absolute;right:8px;top:32px;z-index:40;font:inherit;font-size:10px;'
+    + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
+  d.addEventListener('click', e => { e.stopPropagation(); FX.tune.tiltOn = !FX.tune.tiltOn; _fxBadge(); });
+  document.getElementById('screen').appendChild(d);
+})();
+function _fxBadge() {
+  const b = document.getElementById('fxBtn'); if (b) b.textContent = _FX_LABELS[FX.mode];
+  const d = document.getElementById('dofBtn'); if (d) d.textContent = FX.tune.tiltOn ? 'DoF ON' : 'DoF OFF';
+}
+// ============================== FX層ここまで ==================================
+
+// ============================== ASSOC層 — Demo 0「連想で部屋が変わる」 =========
+// ズーム＝LODの視覚言語:
+//   ＋ズームイン … 隣接スポットへ滑らかに寄る。寄れる深さ = 1 + そのスポットのLOD
+//   深く寄ると「刻まれた語」が現れ、発見語に加わる
+//   疑似バッチ(30秒周期) … 発見語の組が連想エッジと一致すると、対象スポットのLODが上がり、
+//   波紋が走って灯りが強くなる。→ そこへ行けばさらに深く寄れる
+// 判定はハードコードの共起ルールのみ（LLMなし・サーバ不要・単一HTML維持）
+const ASSOC = {
+  zoom: 1, zoomTarget: 1, depth: 0,          // 現在の倍率と注視深度
+  focus: null,                                // 注視中のスポットid
+  found: [],                                  // 発見語（順序付き）
+  lod: {},                                    // スポットid → LOD（初期0）
+  fired: new Set(),                           // 発火済みエッジ
+  ripples: [],                                // {x,y,t0,mapKey}
+  batchEvery: 1800,                           // 30秒 @60fps
+  lastBatch: 0, note: '',
+};
+
+// --- 連想ミニツリー（ハードコード・Demo 0用） --------------------------------
+// spots: スポットid → 深度ごとの隠し語（depth1 は素で見える。depth2+ はLODが必要）
+// edges: [語A, 語B, 対象スポット, 通知文]  … 両方発見済みで発火し対象LOD+1
+const ASSOC_TREE = {
+  spots: {
+    '1': { words: { 1: '古語' } },                       // 司書の机(F1)
+    '2': { words: { 1: '禁帯出' } },                     // 目録カード棚(F1)
+    '3': { words: { 1: '頁の湿り', 2: '潮の匂い' } },     // 書見台(F1)
+    '5': { words: { 1: '深夜の署名' } },                  // 貸出記録(B1)
+    '7': { words: { 1: '欠けた一句', 2: '封じの一句' } },  // 破れた頁(B1)
+    '8': { words: { 2: '写本の題' } },                    // 施錠書棚(B1) …LODが上がるまで語なし
+    '9': { words: { 2: 'увは 読めない', 3: '真名の断片' } }, // 石扉の刻印(B2)
+  },
+  edges: [
+    ['古語', '禁帯出', '8', '施錠書棚の錠が、ひどく古い形式だと気づく。'],
+    ['古語', '深夜の署名', '3', '書見台に残る湿りが、ただの水ではない気がしてくる。'],
+    ['潮の匂い', '写本の題', '9', '地下の石扉——刻印の意味が、少し輪郭を持ち始めた。'],
+    ['欠けた一句', '写本の題', '7', '破れた頁の欠落が、写本の題と噛み合う。'],
+    ['封じの一句', '真名の断片', '9', 'B2の空気が変わった。石扉が、こちらを覚えた。'],
+  ],
+};
+for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
+
+// --- UI: ズームUIの復活＋発見語パネル ----------------------------------------
+(function () {
+  const z = document.getElementById('zoom');
+  z.style.display = 'flex';
+  document.getElementById('zlvlLbl').textContent = 'しょうてん';
+  const panel = document.createElement('div');
+  panel.id = 'wordsPanel'; panel.className = 'win';
+  panel.style.cssText = 'position:absolute;left:3%;bottom:4%;z-index:6;display:block;'
+    + 'max-width:44%;font-size:clamp(9px,2.4vmin,13px);padding:6px 10px;';
+  panel.innerHTML = '<span style="color:#ffd97a">発見語</span> <span id="wordsList">—</span>';
+  document.getElementById('screen').appendChild(panel);
+})();
+function _assocUI() {
+  const n = document.getElementById('zlvlN');
+  if (ASSOC.focus) {
+    const cap = 1 + (ASSOC.lod[ASSOC.focus] || 0);
+    n.textContent = ASSOC.depth + '/' + cap;
+  } else n.textContent = '0';
+  const wl = document.getElementById('wordsList');
+  wl.textContent = ASSOC.found.length ? ASSOC.found.join('・') : '—';
+  document.getElementById('zoomIn').disabled = !_zoomableSpot() && !ASSOC.focus ? true : (ASSOC.focus && ASSOC.depth >= 1 + (ASSOC.lod[ASSOC.focus] || 0));
+  document.getElementById('zoomOut').disabled = ASSOC.depth <= 0;
+}
+
+// --- 隣接スポットの検出 --------------------------------------------------------
+function _zoomableSpot() {
+  if (S.scene !== 'map' || !S.map) return null;
+  const p = S.player;
+  for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    const t = (S.map.m[p.y + dy] || [])[p.x + dx];
+    if (t && ASSOC_TREE.spots[t] && SPOT[t] && SPOT[t].map === S.mapKey) return { id: t, x: p.x + dx, y: p.y + dy };
+  }
+  return null;
+}
+
+// --- ズーム操作 ----------------------------------------------------------------
+function _zoomIn() {
+  const cur = ASSOC.focus ? { id: ASSOC.focus } : _zoomableSpot();
+  if (!cur) return;
+  const cap = 1 + (ASSOC.lod[cur.id] || 0);
+  if (ASSOC.depth >= cap) return;
+  if (!ASSOC.focus) { const s = _zoomableSpot(); ASSOC.focus = s.id; ASSOC.fx = s.x; ASSOC.fy = s.y; }
+  ASSOC.depth++;
+  ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 7;
+  // 語の発見（この深度に語があり未発見なら）
+  const w = (ASSOC_TREE.spots[ASSOC.focus].words || {})[ASSOC.depth];
+  if (w && !ASSOC.found.includes(w)) {
+    ASSOC.found.push(w);
+    ASSOC.note = '「' + w + '」を見つけた';
+    ASSOC.noteT = S.tick;
+  }
+  _assocUI();
+}
+function _zoomOut() {
+  if (ASSOC.depth <= 0) return;
+  ASSOC.depth--;
+  ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 1;
+  if (ASSOC.depth === 0) ASSOC.focus = null;
+  _assocUI();
+}
+document.getElementById('zoomIn').addEventListener('click', e => { e.stopPropagation(); _zoomIn(); });
+document.getElementById('zoomOut').addEventListener('click', e => { e.stopPropagation(); _zoomOut(); });
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.key === '+' || e.key === ';') _zoomIn();
+  if (e.key === '-') _zoomOut();
+});
+
+// --- 疑似バッチ（30秒周期の共起判定） ------------------------------------------
+function _assocBatch() {
+  for (const [a, b, target, msg] of ASSOC_TREE.edges) {
+    const key = a + '|' + b;
+    if (ASSOC.fired.has(key)) continue;
+    if (!ASSOC.found.includes(a) || !ASSOC.found.includes(b)) continue;
+    ASSOC.fired.add(key);
+    ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
+    // 対象スポットの位置を全マップから探して波紋を登録
+    for (const [mk, rowsName] of [['f1', 'F1'], ['b1', 'B1'], ['b2', 'B2']]) {
+      const m = (typeof MAPS !== 'undefined' && MAPS[mk]) ? MAPS[mk].m : null;
+      if (!m) continue;
+      for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(target); if (x >= 0) ASSOC.ripples.push({ mapKey: mk, tx: x, ty: y, t0: S.tick }); }
+    }
+    ASSOC.note = msg; ASSOC.noteT = S.tick;
+    return;                                    // 1バッチ1エッジ（じわり感を保つ）
+  }
+}
+
+// --- 描画: ズーム変換・刻まれた語・波紋・通知 ----------------------------------
+const _Zcv = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 224; return c; })();
+const _Zg = _Zcv.getContext('2d');
+function _spotScreen() {
+  return [ASSOC.fx * TILE - Math.round(S.cam.x) + 8, ASSOC.fy * TILE - Math.round(S.cam.y) + 8];
+}
+function _assocDraw() {
+  // 波紋（対象スポットから拡がる輪＋灯りの一時ブースト感）
+  const now = S.tick;
+  ASSOC.ripples = ASSOC.ripples.filter(r => now - r.t0 < 150);
+  for (const r of ASSOC.ripples) {
+    if (r.mapKey !== S.mapKey) continue;
+    const sx = r.tx * TILE - Math.round(S.cam.x) + 8, sy = r.ty * TILE - Math.round(S.cam.y) + 8;
+    const t = (now - r.t0) / 150, rad = 6 + t * 90;
+    g.save(); g.globalCompositeOperation = 'lighter';
+    g.strokeStyle = 'rgba(255,220,150,' + (0.5 * (1 - t)).toFixed(3) + ')';
+    g.lineWidth = 2; g.beginPath(); g.arc(sx, sy, rad, 0, 7); g.stroke();
+    g.strokeStyle = 'rgba(255,220,150,' + (0.25 * (1 - t)).toFixed(3) + ')';
+    g.beginPath(); g.arc(sx, sy, rad * .6, 0, 7); g.stroke();
+    g.restore();
+  }
+  // ズーム変換（スポットを中心に拡大。ドットの解像感は pixelated 維持）
+  ASSOC.zoom += (ASSOC.zoomTarget - ASSOC.zoom) * 0.14;
+  if (ASSOC.zoom > 1.01 && ASSOC.focus) {
+    const [sx, sy] = _spotScreen();
+    _Zg.clearRect(0, 0, 256, 224); _Zg.drawImage(cv, 0, 0);
+    g.save();
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = '#000'; g.fillRect(0, 0, 256, 224);
+    g.translate(128, 100);
+    g.scale(ASSOC.zoom, ASSOC.zoom);
+    g.translate(-sx, -sy);
+    g.drawImage(_Zcv, 0, 0);
+    g.restore();
+    // 刻まれた語（到達深度に語があるとき、拡大の上に細密表示 = LOD+2的な高精細層）
+    const w = (ASSOC_TREE.spots[ASSOC.focus].words || {})[ASSOC.depth];
+    if (w && ASSOC.zoom > ASSOC.zoomTarget * 0.85) {
+      g.save();
+      g.font = '10px DotGothic16, monospace'; g.textAlign = 'center';
+      const tw = g.measureText(w).width + 14;
+      g.fillStyle = 'rgba(10,8,4,.78)'; g.fillRect(128 - tw / 2, 128, tw, 16);
+      g.strokeStyle = 'rgba(200,168,74,.9)'; g.strokeRect(128 - tw / 2 + .5, 128.5, tw - 1, 15);
+      g.fillStyle = '#ffe8a0'; g.fillText(w, 128, 140);
+      g.restore();
+    }
+  }
+  // 通知テキスト（数秒で消える）
+  if (ASSOC.note && now - (ASSOC.noteT || 0) < 260) {
+    g.save();
+    const a = Math.min(1, (260 - (now - ASSOC.noteT)) / 60);
+    g.font = '9px DotGothic16, monospace'; g.textAlign = 'center';
+    g.fillStyle = 'rgba(6,8,16,' + (0.8 * a).toFixed(2) + ')'; g.fillRect(28, 18, 200, 14);
+    g.fillStyle = 'rgba(255,232,160,' + a.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, 28);
+    g.restore();
+  } else if (ASSOC.note && now - ASSOC.noteT >= 260) ASSOC.note = '';
+}
+
+// --- 灯りのLOD連動: LODが上がったスポットは常時明るく ---------------------------
+const _lightsBase = FXA.lights.bind(FXA);
+FXA.lights = function () {
+  const L = _lightsBase();
+  if (S.scene !== 'map' || !S.map) return L;
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  for (const id in ASSOC.lod) {
+    const lv = ASSOC.lod[id]; if (!lv || SPOT[id].map !== S.mapKey) continue;
+    const m = S.map.m;
+    for (let y = 0; y < m.length; y++) {
+      const x = m[y].indexOf(id); if (x < 0) continue;
+      const sx = x * TILE - cx + 8, sy = y * TILE - cy + 8;
+      for (const l of L) if (Math.abs(l.x - sx) < 9 && Math.abs(l.y - sy) < 9) { l.r *= 1 + .3 * lv; l.core = Math.min(1, l.core + .18 * lv); }
+    }
+  }
+  return L;
+};
+
+// --- draw / loop への接続（移動はズーム中は無効） -------------------------------
+const _assocBaseDraw = draw;
+draw = function () {
+  _assocBaseDraw();
+  if (S.scene !== 'battle' && S.scene !== 'title' && S.map) _assocDraw();
+  if (S.scene === 'map' && S.tick - ASSOC.lastBatch >= ASSOC.batchEvery) { ASSOC.lastBatch = S.tick; _assocBatch(); }
+  if ((S.tick & 15) === 0) _assocUI();
+};
+const _tryMoveOrig = tryMove;
+tryMove = function (dir) { if (ASSOC.depth > 0) return; _tryMoveOrig(dir); };
+// ============================== ASSOC層ここまで ================================
+
+initMaps(); bindTouch(); show('title'); loop();
+</script>

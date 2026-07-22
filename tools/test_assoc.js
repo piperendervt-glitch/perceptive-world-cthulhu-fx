@@ -1,0 +1,68 @@
+// tools/test_assoc.js — Demo 0「連想で部屋が変わる」の smoke test（要 jsdom + canvas）
+// コアループ: ズームで語を発見 → 疑似バッチで対象LOD上昇 → 深いズームが解禁され次の語
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+const target = process.argv[2] || path.join(__dirname, '..', 'stacks-assoc.html');
+const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
+let html = fs.readFileSync(target, 'utf8');
+html = html.replace(ANCHOR, ANCHOR +
+  "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,"
+  + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
+const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
+const w = dom.window;
+let pageErrors = 0;
+w.addEventListener('error', e => { pageErrors++; console.error('PAGE ERROR:', e.message); });
+const log = []; let fails = 0;
+const chk = (n, c, note) => { log.push((c ? 'PASS ' : 'FAIL ') + n + (note ? `  [${note}]` : '')); if (!c) { fails++; process.exitCode = 1; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  await sleep(1200);
+  const T = w.__T, S = T.S, A = T.ASSOC;
+  const key = k => { T.onKey(k, true); T.onKey(k, false); };
+  key('ok'); await sleep(800);
+  for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
+  chk('マップ開始', S.scene === 'map');
+  chk('ズームUIが表示される', w.document.getElementById('zoom').style.display === 'flex');
+  // 司書の机(スポット'1')の隣へ → ズームインで「古語」発見
+  const findSpot = id => { const m = S.map.m; for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(id); if (x >= 0) return [x, y]; } return null; };
+  const [s1x, s1y] = findSpot('1');
+  T.setPos(s1x, s1y + 1); await sleep(200);
+  T.zin(); await sleep(600);
+  chk('注視深度1で「古語」を発見', A.found.includes('古語'), A.found.join(','));
+  chk('ズーム倍率が上がっている', A.zoom > 1.5, A.zoom.toFixed(2));
+  chk('ズーム中は移動不可', (() => { const px = S.player.x; key('left'); return S.player.x === px; })());
+  // LOD上限で止まる（スポット1のLODは0 → 深度1が上限）
+  T.zin(); await sleep(100);
+  chk('LOD不足では深度2に進めない', A.depth === 1, 'depth=' + A.depth);
+  T.zout(); await sleep(400);
+  chk('ズームアウトで通常視点へ', A.depth === 0 && A.focus === null);
+  // 目録カード棚('2')で「禁帯出」→ エッジ[古語,禁帯出→'8']の発火をバッチで確認
+  const [s2x, s2y] = findSpot('2');
+  T.setPos(s2x, s2y + 1); await sleep(200);
+  T.zin(); await sleep(400); T.zout(); await sleep(300);
+  chk('2語目「禁帯出」を発見', A.found.includes('禁帯出'));
+  const lodBefore = A.lod['8'];
+  T.batch(); await sleep(100);
+  chk('バッチでエッジ発火 → 施錠書棚(8)のLOD+1', A.lod['8'] === lodBefore + 1, `${lodBefore}→${A.lod['8']}`);
+  chk('波紋が登録される', A.ripples.length > 0, A.ripples.length + '件');
+  chk('通知文が出る', A.note.length > 0, A.note);
+  // 同じエッジは再発火しない
+  T.batch(); await sleep(50);
+  chk('同一エッジは再発火しない', A.lod['8'] === lodBefore + 1);
+  // LOD上昇後の「深いズーム解禁」は、現在マップ(F1)のスポット3で同型検証する
+  // （'8'はB1にあり、findSpotは現在マップしか見られないため）
+  // エッジ[古語,深夜の署名→'3'] は署名未発見なので、直接LODを与えて「ズーム解禁」の機構だけ確認
+  A.lod['3'] = 1;
+  const [s3x, s3y] = findSpot('3');
+  T.setPos(s3x, s3y + 1); await sleep(200);
+  T.zin(); await sleep(300); T.zin(); await sleep(600);
+  chk('LOD1のスポットは深度2まで寄れる', A.depth === 2, 'depth=' + A.depth);
+  chk('深度2で第二の語「潮の匂い」を発見', A.found.includes('潮の匂い'), A.found.join(','));
+  T.zout(); T.zout(); await sleep(300);
+  chk('全工程でページエラーなし', pageErrors === 0);
+  console.log(log.join('\n'));
+  console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');
+  process.exit(fails ? 1 : 0);
+})();

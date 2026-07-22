@@ -11,6 +11,10 @@ TARGETS = {
                            '探索主体シナリオ / SANチェックは1d100 / FX版（V:段階 B:DoF）')),
     'foghorn': dict(base='cthulhu.html', adapter='fx_adapter_foghorn.js', out='cthulhu-fx.html',
                     title=None),
+    'assoc':   dict(base='stacks.html',  adapter='fx_adapter_stacks.js',  out='stacks-assoc.html',
+                    extra='assoc_demo0.js',
+                    title=('探索主体シナリオ / SANチェックは1d100',
+                           '連想デモ0 / ＋で注視・連想が世界を育てる（V:FX B:DoF）')),
 }
 def build(name):
     t = TARGETS[name]
@@ -18,7 +22,10 @@ def build(name):
     adapter = open(os.path.join(HERE, t['adapter']), encoding='utf-8').read()
     core = open(os.path.join(HERE, 'fx_core.js'), encoding='utf-8').read()
     assert ANCHOR in base, f"anchor not found in {t['base']}"
-    out = base.replace(ANCHOR, adapter + "\n" + core + "\n" + ANCHOR)
+    parts = adapter + "\n" + core
+    if t.get('extra'):
+        parts += "\n" + open(os.path.join(HERE, t['extra']), encoding='utf-8').read()
+    out = base.replace(ANCHOR, parts + "\n" + ANCHOR)
     if t['title']:
         out = out.replace(t['title'][0], t['title'][1])
     open(os.path.join(ROOT, t['out']), 'w', encoding='utf-8').write(out)

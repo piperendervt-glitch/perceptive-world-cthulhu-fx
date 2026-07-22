@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeCard,"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -67,10 +67,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   T.zin(); await sleep(1500);                       // ズーム完了まで待つ
   const card = T.mkCard('1', 1);
   const cvctx = w.document.getElementById('cv').getContext('2d');
-  const a1 = cvctx.getImageData(128, 96, 1, 1).data, b1 = card.getContext('2d').getImageData(128, 96, 1, 1).data;
-  chk('静止時はカードの画素が画面に一致（フレーム再拡大なし）',
-    Math.abs(a1[0] - b1[0]) + Math.abs(a1[1] - b1[1]) + Math.abs(a1[2] - b1[2]) < 12,
-    `Δ=${Math.abs(a1[0]-b1[0])+Math.abs(a1[1]-b1[1])+Math.abs(a1[2]-b1[2])}`);
+  // フルブリード検証: FXなし(mode0)でシーン四隅にも絵がある（旧カードの黒レターボックスでない）
+  T.FX.mode = 0; await sleep(400);
+  const cornerLum = (x, y) => { const d = cvctx.getImageData(x, y, 4, 4).data;
+    let s = 0; for (let j = 0; j < d.length; j += 4) s += d[j] * .3 + d[j+1] * .6 + d[j+2] * .1; return s / (d.length / 4); };
+  chk('注視シーンが画面全体を覆う（四隅にも描画がある）',
+    cornerLum(4, 4) > 12 && cornerLum(248, 216) > 12,
+    `左上${cornerLum(4,4).toFixed(0)} 右下${cornerLum(248,216).toFixed(0)}`);
+  // ポスト処理がシーンに乗る: mode3 でビネットにより四隅が中央比で暗くなる
+  T.FX.mode = 3; await sleep(400);
+  const c3 = cornerLum(4, 4), m3 = cornerLum(126, 110);
+  chk('注視シーンにポストFXが乗る（ビネットで隅が中央より暗い）', c3 < m3, `隅${c3.toFixed(0)} 中央${m3.toFixed(0)}`);
   // 鮮鋭度: カード中央領域の隣接画素勾配（エッジ量）が、旧方式相当（16x16をぼかさず7倍拡大した
   // だけの素の絵）に比べ、高精細層の分だけ増えている
   const grad = (ctx2, x0, y0, wdt, hgt) => {

@@ -130,75 +130,67 @@ function _assocBatch() {
 // フレームバッファ拡大は「移動中の演出」だけに使い、静止時は素材から高精細に再描画する。
 // 生成は数百マイクロ秒・キャッシュ済みなら0コスト（=事前用意した高解像度画像と等価）。
 const _cardCache = new Map();
-function _makeCard(id, depth) {
+function _makeScene(id, depth) {
   const key = id + ':' + depth;
   if (_cardCache.has(key)) return _cardCache.get(key);
   // 1) 素材採取: タイル本来の描画をcv左上で一度実行し16x16を吸い出す
-  //    （この後カードが全面を覆うため画面には見えない）
+  //    （直後にシーンが全面を覆うため画面には見えない）
   drawTile(id, 0, 0, 0);
   const src = document.createElement('canvas'); src.width = 16; src.height = 16;
   const sg = src.getContext('2d'); sg.drawImage(cv, 0, 0, 16, 16, 0, 0, 16, 16);
   const px16 = sg.getImageData(0, 0, 16, 16).data;
-  // 2) カード本体 256x224
+  // 2) フルブリードシーン 256x224: スプライトが画面全体を覆う倍率（深度で寄る）
   const c = document.createElement('canvas'); c.width = 256; c.height = 224;
   const q = c.getContext('2d'); q.imageSmoothingEnabled = false;
-  q.fillStyle = '#0a0806'; q.fillRect(0, 0, 256, 224);
-  let gr = q.createRadialGradient(128, 100, 18, 128, 100, 170);
-  gr.addColorStop(0, 'rgba(126,96,54,.4)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-  q.fillStyle = gr; q.fillRect(0, 0, 256, 224);
-  // 3) ドット絵を整数倍で拡大（にじまない大ドット）。深度で寄りが深くなる
-  const K = [0, 7, 9, 11][depth] || 11;
-  const w0 = 16 * K, x0 = Math.round(128 - w0 / 2), y0 = Math.round(96 - w0 / 2);
-  q.drawImage(src, 0, 0, 16, 16, x0, y0, w0, w0);
-  // 4) 高精細層: 1px精度のマイクロディテール（LOD+2の思想。シード決定論）
-  //    各ドットのブロック上辺に微光・下辺に微影 → 彫られたような立体ドット
+  const K = [0, 16, 20, 26][depth] || 26;
+  const x0 = Math.round(128 - 8 * K), y0 = Math.round(104 - 8 * K);
+  q.drawImage(src, 0, 0, 16, 16, x0, y0, 16 * K, 16 * K);
+  // 3) 高精細層: 各ドットの上辺に微光・下辺に微影（彫り込み立体ドット）
   for (let yy = 0; yy < 16; yy++) for (let xx = 0; xx < 16; xx++) {
     const i4 = (yy * 16 + xx) * 4;
     if (px16[i4 + 3] === 0) continue;
     const lum = px16[i4] * .3 + px16[i4 + 1] * .6 + px16[i4 + 2] * .1;
     if (lum < 8) continue;
     const bx = x0 + xx * K, by = y0 + yy * K;
-    q.fillStyle = 'rgba(255,240,210,.10)'; q.fillRect(bx, by, K, 1);
-    q.fillStyle = 'rgba(0,0,0,.14)'; q.fillRect(bx, by + K - 1, K, 1);
+    if (by + K < 0 || by > 224 || bx + K < 0 || bx > 256) continue;
+    q.fillStyle = 'rgba(255,240,210,.09)'; q.fillRect(bx, by, K, 1);
+    q.fillStyle = 'rgba(0,0,0,.13)'; q.fillRect(bx, by + K - 1, K, 1);
   }
-  //    素材面のヘアライン（木目/石目）と埃 — スポットidシードで決定論
+  // 4) 素材面のヘアライン（木目/石目）と埃 — 画面全域・シード決定論
   let rs = (id.charCodeAt(0) * 2654435761 + depth * 97) >>> 0;
   const rnd = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
-  q.save(); q.beginPath(); q.rect(x0, y0, w0, w0); q.clip();
-  for (let i = 0; i < 26; i++) {
-    const yy = y0 + rnd() * w0, dx = rnd() * 40 - 20;
-    q.strokeStyle = rnd() < .5 ? 'rgba(0,0,0,.08)' : 'rgba(255,235,200,.06)';
-    q.lineWidth = 1; q.beginPath(); q.moveTo(x0, yy); q.lineTo(x0 + w0, yy + dx * .1); q.stroke();
+  for (let i = 0; i < 34; i++) {
+    const yy = rnd() * 224, dx = rnd() * 40 - 20;
+    q.strokeStyle = rnd() < .5 ? 'rgba(0,0,0,.08)' : 'rgba(255,235,200,.055)';
+    q.lineWidth = 1; q.beginPath(); q.moveTo(0, yy); q.lineTo(256, yy + dx * .1); q.stroke();
   }
-  for (let i = 0; i < 14; i++) { q.fillStyle = 'rgba(255,240,210,' + (.05 + rnd() * .08).toFixed(3) + ')'; q.fillRect(x0 + rnd() * w0, y0 + rnd() * w0, 1, 1); }
-  q.restore();
-  //    枠と名札
-  q.strokeStyle = 'rgba(200,168,74,.55)'; q.strokeRect(x0 - 2.5, y0 - 2.5, w0 + 5, w0 + 5);
+  for (let i = 0; i < 18; i++) { q.fillStyle = 'rgba(255,240,210,' + (.05 + rnd() * .08).toFixed(3) + ')'; q.fillRect(rnd() * 256 | 0, rnd() * 224 | 0, 1, 1); }
+  // 5) 名札（上）と深度の語（下・刻印）。ポスト処理でブルームが乗る前提の金色
   q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
-  q.fillStyle = 'rgba(255,232,160,.85)'; q.fillText(SPOT[id].name, 128, y0 - 8 < 12 ? 12 : y0 - 8);
-  // 5) 深度の語: 刻印（彫りの影 + 金の面）
+  q.fillStyle = 'rgba(8,6,3,.6)'; q.fillRect(88, 8, 80, 14);
+  q.fillStyle = 'rgba(255,232,160,.9)'; q.fillText(SPOT[id].name, 128, 19);
   const w = (ASSOC_TREE.spots[id].words || {})[depth];
   if (w) {
     q.font = 'bold 15px DotGothic16, monospace';
     const tw = q.measureText(w).width + 22;
-    q.fillStyle = 'rgba(8,6,3,.85)'; q.fillRect(128 - tw / 2, 190, tw, 22);
-    q.strokeStyle = 'rgba(200,168,74,.9)'; q.strokeRect(128 - tw / 2 + .5, 190.5, tw - 1, 21);
-    q.fillStyle = 'rgba(30,20,6,.9)'; q.fillText(w, 129, 206.5);
-    q.fillStyle = '#ffe8a0'; q.fillText(w, 128, 206);
+    q.fillStyle = 'rgba(8,6,3,.82)'; q.fillRect(128 - tw / 2, 192, tw, 22);
+    q.strokeStyle = 'rgba(200,168,74,.9)'; q.strokeRect(128 - tw / 2 + .5, 192.5, tw - 1, 21);
+    q.fillStyle = 'rgba(30,20,6,.9)'; q.fillText(w, 129, 208.5);
+    q.fillStyle = '#ffe8a0'; q.fillText(w, 128, 208);
   }
   _cardCache.set(key, c);
   return c;
 }
 
-// --- 描画: 走行ズーム→カードへのクロスフェード・波紋・通知 --------------------
+// --- 描画（FX_PREPOST）: 走行ズーム→シーン合成→動的ランプ光。ポスト処理はこの後に乗る ---
 const _Zcv = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 224; return c; })();
 const _Zg = _Zcv.getContext('2d');
 function _spotScreen() {
   return [ASSOC.fx * TILE - Math.round(S.cam.x) + 8, ASSOC.fy * TILE - Math.round(S.cam.y) + 8];
 }
-function _assocDraw() {
-  // 波紋（対象スポットから拡がる輪＋灯りの一時ブースト感）
+globalThis.FX_PREPOST = function () {
   const now = S.tick;
+  // 波紋（対象スポットから拡がる輪）
   ASSOC.ripples = ASSOC.ripples.filter(r => now - r.t0 < 150);
   for (const r of ASSOC.ripples) {
     if (r.mapKey !== S.mapKey) continue;
@@ -211,7 +203,7 @@ function _assocDraw() {
     g.beginPath(); g.arc(sx, sy, rad * .6, 0, 7); g.stroke();
     g.restore();
   }
-  // ズーム: 走行中はフレーム拡大（移動の演出）、到達に近づくと高精細カードへクロスフェード
+  // ズーム: 走行中はフレーム拡大、到達に近づくとフルブリードシーンへクロスフェード
   ASSOC.zoom += (ASSOC.zoomTarget - ASSOC.zoom) * 0.14;
   if (ASSOC.zoom > 1.01 && ASSOC.focus) {
     const [sx, sy] = _spotScreen();
@@ -224,28 +216,41 @@ function _assocDraw() {
     g.translate(-sx, -sy);
     g.drawImage(_Zcv, 0, 0);
     g.restore();
-    // カード合成: ズーム進捗 55%→100% でフェードイン（差し替えの継ぎ目を隠す）
     if (ASSOC.depth > 0) {
       const span = Math.max(ASSOC.zoomTarget - 1, .01);
       const prog = Math.max(0, Math.min(1, (ASSOC.zoom - 1) / span));
       const a = Math.max(0, Math.min(1, (prog - .55) / .35));
       if (a > 0) {
-        const card = _makeCard(ASSOC.focus, ASSOC.depth);
+        const scene = _makeScene(ASSOC.focus, ASSOC.depth);
         g.save(); g.globalAlpha = a * a * (3 - 2 * a);   // smoothstep
-        g.drawImage(card, 0, 0); g.restore();
+        g.drawImage(scene, 0, 0);
+        g.restore();
+        // 動的ランプ光: 手提げの明滅をシーンに落とす（キャッシュ外の動的パス）
+        const T = FX.tune;
+        const fl = .9 + T.flickAmp * 2 * Math.sin(now * T.flickSpd) + .04 * Math.sin(now * T.flickSpd * 2.7 + 1);
+        g.save(); g.globalAlpha = a;
+        g.globalCompositeOperation = 'soft-light';
+        let gr = g.createRadialGradient(128, 120, 20, 128, 120, 210 * fl);
+        gr.addColorStop(0, 'rgba(255,206,140,.75)'); gr.addColorStop(1, 'rgba(20,26,60,.6)');
+        g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+        g.globalCompositeOperation = 'lighter';
+        gr = g.createRadialGradient(128, 130, 0, 128, 130, 90 * fl);
+        gr.addColorStop(0, 'rgba(255,190,110,.14)'); gr.addColorStop(1, 'rgba(255,190,110,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+        g.restore();
       }
     }
   }
   // 通知テキスト（数秒で消える）
   if (ASSOC.note && now - (ASSOC.noteT || 0) < 260) {
     g.save();
-    const a = Math.min(1, (260 - (now - ASSOC.noteT)) / 60);
+    const na = Math.min(1, (260 - (now - ASSOC.noteT)) / 60);
     g.font = '9px DotGothic16, monospace'; g.textAlign = 'center';
-    g.fillStyle = 'rgba(6,8,16,' + (0.8 * a).toFixed(2) + ')'; g.fillRect(28, 18, 200, 14);
-    g.fillStyle = 'rgba(255,232,160,' + a.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, 28);
+    g.fillStyle = 'rgba(6,8,16,' + (0.8 * na).toFixed(2) + ')'; g.fillRect(28, 18, 200, 14);
+    g.fillStyle = 'rgba(255,232,160,' + na.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, 28);
     g.restore();
   } else if (ASSOC.note && now - ASSOC.noteT >= 260) ASSOC.note = '';
-}
+};
 
 // --- 灯りのLOD連動: LODが上がったスポットは常時明るく ---------------------------
 const _lightsBase = FXA.lights.bind(FXA);
@@ -268,8 +273,7 @@ FXA.lights = function () {
 // --- draw / loop への接続（移動はズーム中は無効） -------------------------------
 const _assocBaseDraw = draw;
 draw = function () {
-  _assocBaseDraw();
-  if (S.scene !== 'battle' && S.scene !== 'title' && S.map) _assocDraw();
+  _assocBaseDraw();   // 描画本体は FX_PREPOST 経由（ポスト処理より前）で行われる
   if (S.scene === 'map' && S.tick - ASSOC.lastBatch >= ASSOC.batchEvery) { ASSOC.lastBatch = S.tick; _assocBatch(); }
   if ((S.tick & 15) === 0) _assocUI();
 };

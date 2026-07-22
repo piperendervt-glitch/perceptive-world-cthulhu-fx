@@ -210,7 +210,7 @@
   <div id="title" class="full">
     <h1>PERCEPTIVE WORLD</h1>
     <div class="sub">— 閉架書庫の夜 —</div>
-    <div class="sub" style="font-size:.8em;opacity:.8">探索主体シナリオ / SANチェックは1d100 / FX版（Vで段階切替）</div>
+    <div class="sub" style="font-size:.8em;opacity:.8">探索主体シナリオ / SANチェックは1d100 / FX版（V:段階 B:DoF）</div>
     <div class="press">PRESS Z / TAP</div>
   </div>
   <div id="win" class="full"><h1 id="winTtl">クリア！</h1><div class="sub" id="winSub"></div><div class="press">PRESS Z / TAP</div></div>
@@ -1006,8 +1006,11 @@ const FX = { mode: 3, get on() { return this.mode > 0; }, tune: {
   shadowSoft: 1.5,  // 影のぼかし(px)。0で硬い影
   shadowLeak: .85,  // 影がプレイヤー光を遮る率（1=完全遮断。少し漏らすと柔らかい）
   rimAlpha: .3,     // 光を向いた面の縁光（リムライト）の強さ。0で無効
-  tiltAmount: .7,   // チルトシフト（上下端のぼけ）の最大不透明度。0で無効
-  tiltBlur: 2.0,    // チルトシフトのぼかし量(px)
+  tiltOn: true,     // チルトシフト単独トグル（DoFボタン / Bキー）
+  tiltAmount: .9,   // チルトシフト（ぼけ）の最大不透明度。0で無効
+  tiltBlur: 3.2,    // チルトシフトのぼかし量(px)
+  tiltBand: 26,     // ピント帯の半値幅(px)。プレイヤー画面Yを中心に±この範囲はシャープ
+  tiltFall: 34,     // ピント帯からボケ最大までの遷移幅(px)。小さいほど境界が急峻
   aoAlpha: .4,      // 接地AO（遮蔽物の根元の暗がり）の濃さ。0で無効
   specAlpha: .16,   // 濡れ床スペキュラ（光源下の縦ハイライト）の強さ。0で無効
   specLenMax: 20,   // スペキュラ条の最大長(px)。光源半径に比例させず上限で抑える
@@ -1039,14 +1042,20 @@ const _Tcv = _mkcv(256, 224), _Tg = _Tcv.getContext('2d');   // ブルーム作�
 const _Ncv = _mkcv(256, 256), _Ng = _Ncv.getContext('2d');   // 霧ノイズ(タイル)
 const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグレイン
 const _Dcv = _mkcv(256, 224), _Dg = _Dcv.getContext('2d');   // チルトシフト作業用
-// チルトシフトの縦マスク（中央=透明・上下端=不透明）を事前生成
+// チルトシフトの縦マスク（ピント帯=透明・外側=不透明）。焦点Yに追従して毎フレーム生成
 const _Mcv = _mkcv(1, 224), _Mg = _Mcv.getContext('2d');
-(function () {
+function _tiltMask(fy) {
+  const T = FX.tune, c = (v) => Math.max(0, Math.min(1, v / 224));
+  _Mg.clearRect(0, 0, 1, 224);
   const gr = _Mg.createLinearGradient(0, 0, 0, 224);
-  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(.32, 'rgba(0,0,0,0)');
-  gr.addColorStop(.68, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)');
+  const s0 = c(fy - T.tiltBand - T.tiltFall), s1 = c(fy - T.tiltBand);
+  const s2 = c(fy + T.tiltBand), s3 = c(fy + T.tiltBand + T.tiltFall);
+  gr.addColorStop(0, 'rgba(0,0,0,1)');
+  gr.addColorStop(s0, 'rgba(0,0,0,1)'); gr.addColorStop(s1, 'rgba(0,0,0,0)');
+  gr.addColorStop(s2, 'rgba(0,0,0,0)'); gr.addColorStop(s3, 'rgba(0,0,0,1)');
+  gr.addColorStop(1, 'rgba(0,0,0,1)');
   _Mg.fillStyle = gr; _Mg.fillRect(0, 0, 1, 224);
-})();
+}
 
 // 霧: ソフト円ブロブの重ねで擬似バリューノイズを事前生成（四辺ラップ）
 (function () {
@@ -1309,13 +1318,17 @@ function _fxPost() {
   g.save(); g.globalCompositeOperation = 'overlay'; g.globalAlpha = .055;
   _wrapDraw(_Rcv, (Math.random() * 128) | 0, (Math.random() * 128) | 0, 128, 128);
   g.restore();
-  // チルトシフト（疑似被写界深度）: 上下端だけぼかし、中央にピント
-  if (T.tiltAmount > 0) {
+  // チルトシフト（疑似被写界深度）: ピント帯をプレイヤーの画面Yに追従させ、外側をぼかす
+  if (T.tiltOn && T.tiltAmount > 0) {
+    let fy = 112;                                          // 既定=画面中央（戦闘など）
+    if (S.scene !== 'battle' && S.map && S.player)
+      fy = Math.round(S.player.fy) - Math.round(S.cam.y) + 8;
+    _tiltMask(Math.max(40, Math.min(184, fy)));
     _Dg.globalCompositeOperation = 'source-over';
     _Dg.clearRect(0, 0, 256, 224);
     try { _Dg.filter = 'blur(' + T.tiltBlur + 'px)'; } catch (e) { }
     _Dg.drawImage(cv, 0, 0); _Dg.filter = 'none';
-    _Dg.globalCompositeOperation = 'destination-in';       // 縦マスクでぼけを上下端に限定
+    _Dg.globalCompositeOperation = 'destination-in';       // マスクでぼけをピント帯の外に限定
     _Dg.drawImage(_Mcv, 0, 0, 256, 224);
     _Dg.globalCompositeOperation = 'source-over';
     g.save(); g.globalAlpha = Math.max(0, Math.min(1, T.tiltAmount));
@@ -1336,7 +1349,10 @@ draw = function () {
 // --- 切替（Vキー / 画面ボタン） -----------------------------------------------
 const _FX_LABELS = ['FX OFF', 'FX ライト', 'FX +影', 'FX 全部'];
 function _fxCycle() { FX.mode = (FX.mode + 1) % 4; _fxBadge(); }
-addEventListener('keydown', e => { if ((e.key === 'v' || e.key === 'V') && !e.repeat) _fxCycle(); });
+addEventListener('keydown', e => {
+  if ((e.key === 'v' || e.key === 'V') && !e.repeat) _fxCycle();
+  if ((e.key === 'b' || e.key === 'B') && !e.repeat) { FX.tune.tiltOn = !FX.tune.tiltOn; _fxBadge(); }
+});
 (function () {
   const b = document.createElement('button');
   b.id = 'fxBtn'; b.textContent = _FX_LABELS[FX.mode];
@@ -1344,8 +1360,17 @@ addEventListener('keydown', e => { if ((e.key === 'v' || e.key === 'V') && !e.re
     + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
   b.addEventListener('click', e => { e.stopPropagation(); _fxCycle(); });
   document.getElementById('screen').appendChild(b);
+  const d = document.createElement('button');
+  d.id = 'dofBtn'; d.textContent = 'DoF ON';
+  d.style.cssText = 'position:absolute;right:8px;top:32px;z-index:40;font:inherit;font-size:10px;'
+    + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
+  d.addEventListener('click', e => { e.stopPropagation(); FX.tune.tiltOn = !FX.tune.tiltOn; _fxBadge(); });
+  document.getElementById('screen').appendChild(d);
 })();
-function _fxBadge() { const b = document.getElementById('fxBtn'); if (b) b.textContent = _FX_LABELS[FX.mode]; }
+function _fxBadge() {
+  const b = document.getElementById('fxBtn'); if (b) b.textContent = _FX_LABELS[FX.mode];
+  const d = document.getElementById('dofBtn'); if (d) d.textContent = FX.tune.tiltOn ? 'DoF ON' : 'DoF OFF';
+}
 // ============================== FX層ここまで ==================================
 
 initMaps(); bindTouch(); show('title'); loop();

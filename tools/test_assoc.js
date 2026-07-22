@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeCard,"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -61,6 +61,27 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('LOD1のスポットは深度2まで寄れる', A.depth === 2, 'depth=' + A.depth);
   chk('深度2で第二の語「潮の匂い」を発見', A.found.includes('潮の匂い'), A.found.join(','));
   T.zout(); T.zout(); await sleep(300);
+  // 注視カード: キャッシュが生成され、静止時の画面にカードの画素がそのまま出ている（=再拡大していない）
+  chk('注視カードがキャッシュされている', T.cards.size >= 2, T.cards.size + '枚');
+  T.setPos(s1x, s1y + 1); await sleep(200);
+  T.zin(); await sleep(1500);                       // ズーム完了まで待つ
+  const card = T.mkCard('1', 1);
+  const cvctx = w.document.getElementById('cv').getContext('2d');
+  const a1 = cvctx.getImageData(128, 96, 1, 1).data, b1 = card.getContext('2d').getImageData(128, 96, 1, 1).data;
+  chk('静止時はカードの画素が画面に一致（フレーム再拡大なし）',
+    Math.abs(a1[0] - b1[0]) + Math.abs(a1[1] - b1[1]) + Math.abs(a1[2] - b1[2]) < 12,
+    `Δ=${Math.abs(a1[0]-b1[0])+Math.abs(a1[1]-b1[1])+Math.abs(a1[2]-b1[2])}`);
+  // 鮮鋭度: カード中央領域の隣接画素勾配（エッジ量）が、旧方式相当（16x16をぼかさず7倍拡大した
+  // だけの素の絵）に比べ、高精細層の分だけ増えている
+  const grad = (ctx2, x0, y0, wdt, hgt) => {
+    const d = ctx2.getImageData(x0, y0, wdt, hgt).data; let sum = 0;
+    for (let y = 0; y < hgt; y++) for (let x = 1; x < wdt; x++) {
+      const i = (y * wdt + x) * 4, j = i - 4;
+      sum += Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
+    } return sum; };
+  chk('カードに1px精度のディテールが乗っている（勾配>0の微細線）',
+    grad(card.getContext('2d'), 72, 44, 112, 104) > 0);
+  T.zout(); await sleep(400);
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

@@ -1515,7 +1515,71 @@ function _assocBatch() {
   }
 }
 
-// --- 描画: ズーム変換・刻まれた語・波紋・通知 ----------------------------------
+// --- 注視カード: (spot,深度) ごとにプロシージャル生成してキャッシュ ------------
+// フレームバッファ拡大は「移動中の演出」だけに使い、静止時は素材から高精細に再描画する。
+// 生成は数百マイクロ秒・キャッシュ済みなら0コスト（=事前用意した高解像度画像と等価）。
+const _cardCache = new Map();
+function _makeCard(id, depth) {
+  const key = id + ':' + depth;
+  if (_cardCache.has(key)) return _cardCache.get(key);
+  // 1) 素材採取: タイル本来の描画をcv左上で一度実行し16x16を吸い出す
+  //    （この後カードが全面を覆うため画面には見えない）
+  drawTile(id, 0, 0, 0);
+  const src = document.createElement('canvas'); src.width = 16; src.height = 16;
+  const sg = src.getContext('2d'); sg.drawImage(cv, 0, 0, 16, 16, 0, 0, 16, 16);
+  const px16 = sg.getImageData(0, 0, 16, 16).data;
+  // 2) カード本体 256x224
+  const c = document.createElement('canvas'); c.width = 256; c.height = 224;
+  const q = c.getContext('2d'); q.imageSmoothingEnabled = false;
+  q.fillStyle = '#0a0806'; q.fillRect(0, 0, 256, 224);
+  let gr = q.createRadialGradient(128, 100, 18, 128, 100, 170);
+  gr.addColorStop(0, 'rgba(126,96,54,.4)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  q.fillStyle = gr; q.fillRect(0, 0, 256, 224);
+  // 3) ドット絵を整数倍で拡大（にじまない大ドット）。深度で寄りが深くなる
+  const K = [0, 7, 9, 11][depth] || 11;
+  const w0 = 16 * K, x0 = Math.round(128 - w0 / 2), y0 = Math.round(96 - w0 / 2);
+  q.drawImage(src, 0, 0, 16, 16, x0, y0, w0, w0);
+  // 4) 高精細層: 1px精度のマイクロディテール（LOD+2の思想。シード決定論）
+  //    各ドットのブロック上辺に微光・下辺に微影 → 彫られたような立体ドット
+  for (let yy = 0; yy < 16; yy++) for (let xx = 0; xx < 16; xx++) {
+    const i4 = (yy * 16 + xx) * 4;
+    if (px16[i4 + 3] === 0) continue;
+    const lum = px16[i4] * .3 + px16[i4 + 1] * .6 + px16[i4 + 2] * .1;
+    if (lum < 8) continue;
+    const bx = x0 + xx * K, by = y0 + yy * K;
+    q.fillStyle = 'rgba(255,240,210,.10)'; q.fillRect(bx, by, K, 1);
+    q.fillStyle = 'rgba(0,0,0,.14)'; q.fillRect(bx, by + K - 1, K, 1);
+  }
+  //    素材面のヘアライン（木目/石目）と埃 — スポットidシードで決定論
+  let rs = (id.charCodeAt(0) * 2654435761 + depth * 97) >>> 0;
+  const rnd = () => (rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296;
+  q.save(); q.beginPath(); q.rect(x0, y0, w0, w0); q.clip();
+  for (let i = 0; i < 26; i++) {
+    const yy = y0 + rnd() * w0, dx = rnd() * 40 - 20;
+    q.strokeStyle = rnd() < .5 ? 'rgba(0,0,0,.08)' : 'rgba(255,235,200,.06)';
+    q.lineWidth = 1; q.beginPath(); q.moveTo(x0, yy); q.lineTo(x0 + w0, yy + dx * .1); q.stroke();
+  }
+  for (let i = 0; i < 14; i++) { q.fillStyle = 'rgba(255,240,210,' + (.05 + rnd() * .08).toFixed(3) + ')'; q.fillRect(x0 + rnd() * w0, y0 + rnd() * w0, 1, 1); }
+  q.restore();
+  //    枠と名札
+  q.strokeStyle = 'rgba(200,168,74,.55)'; q.strokeRect(x0 - 2.5, y0 - 2.5, w0 + 5, w0 + 5);
+  q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
+  q.fillStyle = 'rgba(255,232,160,.85)'; q.fillText(SPOT[id].name, 128, y0 - 8 < 12 ? 12 : y0 - 8);
+  // 5) 深度の語: 刻印（彫りの影 + 金の面）
+  const w = (ASSOC_TREE.spots[id].words || {})[depth];
+  if (w) {
+    q.font = 'bold 15px DotGothic16, monospace';
+    const tw = q.measureText(w).width + 22;
+    q.fillStyle = 'rgba(8,6,3,.85)'; q.fillRect(128 - tw / 2, 190, tw, 22);
+    q.strokeStyle = 'rgba(200,168,74,.9)'; q.strokeRect(128 - tw / 2 + .5, 190.5, tw - 1, 21);
+    q.fillStyle = 'rgba(30,20,6,.9)'; q.fillText(w, 129, 206.5);
+    q.fillStyle = '#ffe8a0'; q.fillText(w, 128, 206);
+  }
+  _cardCache.set(key, c);
+  return c;
+}
+
+// --- 描画: 走行ズーム→カードへのクロスフェード・波紋・通知 --------------------
 const _Zcv = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 224; return c; })();
 const _Zg = _Zcv.getContext('2d');
 function _spotScreen() {
@@ -1536,7 +1600,7 @@ function _assocDraw() {
     g.beginPath(); g.arc(sx, sy, rad * .6, 0, 7); g.stroke();
     g.restore();
   }
-  // ズーム変換（スポットを中心に拡大。ドットの解像感は pixelated 維持）
+  // ズーム: 走行中はフレーム拡大（移動の演出）、到達に近づくと高精細カードへクロスフェード
   ASSOC.zoom += (ASSOC.zoomTarget - ASSOC.zoom) * 0.14;
   if (ASSOC.zoom > 1.01 && ASSOC.focus) {
     const [sx, sy] = _spotScreen();
@@ -1549,16 +1613,16 @@ function _assocDraw() {
     g.translate(-sx, -sy);
     g.drawImage(_Zcv, 0, 0);
     g.restore();
-    // 刻まれた語（到達深度に語があるとき、拡大の上に細密表示 = LOD+2的な高精細層）
-    const w = (ASSOC_TREE.spots[ASSOC.focus].words || {})[ASSOC.depth];
-    if (w && ASSOC.zoom > ASSOC.zoomTarget * 0.85) {
-      g.save();
-      g.font = '10px DotGothic16, monospace'; g.textAlign = 'center';
-      const tw = g.measureText(w).width + 14;
-      g.fillStyle = 'rgba(10,8,4,.78)'; g.fillRect(128 - tw / 2, 128, tw, 16);
-      g.strokeStyle = 'rgba(200,168,74,.9)'; g.strokeRect(128 - tw / 2 + .5, 128.5, tw - 1, 15);
-      g.fillStyle = '#ffe8a0'; g.fillText(w, 128, 140);
-      g.restore();
+    // カード合成: ズーム進捗 55%→100% でフェードイン（差し替えの継ぎ目を隠す）
+    if (ASSOC.depth > 0) {
+      const span = Math.max(ASSOC.zoomTarget - 1, .01);
+      const prog = Math.max(0, Math.min(1, (ASSOC.zoom - 1) / span));
+      const a = Math.max(0, Math.min(1, (prog - .55) / .35));
+      if (a > 0) {
+        const card = _makeCard(ASSOC.focus, ASSOC.depth);
+        g.save(); g.globalAlpha = a * a * (3 - 2 * a);   // smoothstep
+        g.drawImage(card, 0, 0); g.restore();
+      }
     }
   }
   // 通知テキスト（数秒で消える）

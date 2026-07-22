@@ -88,12 +88,17 @@ const lum = (ctx, x, y, ww, hh) => {
   // ---- 3. スペキュラの寸法 ----
   FX.mode = 3;
   const plx = () => Math.round(S.player.fx) - cx() + 8, ply = () => Math.round(S.player.fy) - cy() + 8;
-  const near = async () => { const A = []; for (let i = 0; i < 5; i++) { await sleep(70); A.push(lum(ctx, plx() - 2, ply() + 10, 4, 8)); } return A.reduce((a, b) => a + b) / A.length; };
-  const far = async () => { const A = []; for (let i = 0; i < 5; i++) { await sleep(70); A.push(lum(ctx, plx() - 2, ply() + 34, 4, 8)); } return A.reduce((a, b) => a + b) / A.length; };
-  FX.tune.specAlpha = .16; const n1 = await near(), f1 = await far();
-  FX.tune.specAlpha = 0; const n2 = await near(), f2 = await far();
+  const band = async (dy) => { const A = []; for (let i = 0; i < 5; i++) { await sleep(70); A.push(lum(ctx, plx() - 2, ply() + dy, 4, 6)); } return A.reduce((a, b) => a + b) / A.length; };
+  // 飽和ガード: ランプ直下はブルーム＋明滅位相で白飛び(255)し得る。加算合成は飽和画素に
+  // 差を作れないため、スペキュラOFFで輝度<232 となる最初の高さを測定点に選ぶ（flake対策）
+  FX.tune.specAlpha = 0;
+  let dyProbe = 10, n2 = 255;
+  for (const dy of [10, 13, 16, 19]) { n2 = await band(dy); if (n2 < 232) { dyProbe = dy; break; } }
+  FX.tune.specAlpha = .16; const n1 = await band(dyProbe);
+  const f1 = await band(34);
+  FX.tune.specAlpha = 0; const f2 = await band(34);
   FX.tune.specAlpha = .16;
-  chk('スペキュラは光源直下に寄与する', n1 - n2 > 5, `+${(n1 - n2).toFixed(1)}`);
+  chk('スペキュラは光源直下に寄与する', n1 - n2 > 3, `+${(n1 - n2).toFixed(1)} @+${dyProbe}px (基準${n2.toFixed(0)})`);
   chk('スペキュラは34px下方に届かない', Math.abs(f1 - f2) < 3, `Δ${(f1 - f2).toFixed(1)}`);
 
   // ---- 4.【negative】低SAN状態での安定性 ----

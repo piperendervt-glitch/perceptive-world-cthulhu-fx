@@ -1,0 +1,16 @@
+# 生成物とビルド入力は改行を LF に固定する。
+#
+# 理由: tools/build_scenario.py は常に LF で出力する。Windows の
+# core.autocrlf=true 環境ではチェックアウト時に CRLF へ変換されるため、
+# 指定がないと「再ビルドして md5 が一致するか」という検査が
+# 作業ツリー側の変換だけで失敗し、意味を失う。
+#
+# 対象を絞ってあるのは、既存3本の手書きHTML（index.html 等）の
+# 改行を今このタイミングで一括変換すると、19MB ファイルに
+# 巨大な差分が出るため。移行時にまとめて扱う。
+
+*-gen.html text eol=lf
+tools/engine.js      text eol=lf
+tools/template.html  text eol=lf
+tools/build_scenario.py text eol=lf
+design/scenario-*.yaml  text eol=lf

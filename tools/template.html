@@ -1,0 +1,232 @@
+<!-- perceptive-world — 2D RPG demo (Famicom/SFC style)
+     scenario: stacks (「閉架書庫の夜」/ 探索主体・戦闘最小)
+     rules: 2D6+mod, crit=12, fumble=2 ／ HP と SAN（正気度）の二本立て
+     ※ 本ファイルは埋め込みアトラスを持たない（プロシージャル描画のみ）。
+       ゴブリン版 index.html とはエンジン構造だけを共有する独立シナリオ。 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Perceptive World</title>
+<style>
+  :root{
+    --win:#182848; --winb:#f8f8f8; --wind:#3858a8;
+    --txt:#ffffff; --sel:#ffe040; --dim:#a8b0d0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;
+    font-family:'DotGothic16','Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;}
+  #wrap{position:fixed;inset:0;touch-action:none;display:flex;align-items:center;justify-content:center;}
+  #screen{position:relative;touch-action:manipulation;width:min(100vw, calc(100vh*8/7));height:min(100vh, calc(100vw*7/8));
+    background:#000;overflow:hidden;box-shadow:0 0 0 3px #333, 0 0 40px #000;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;
+    image-rendering:crisp-edges;}
+  /* retro windows */
+  .win{position:absolute;background:var(--win);border:3px solid var(--winb);
+    border-radius:4px;color:var(--txt);padding:8px 10px;line-height:1.55;
+    text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;
+    font-size:clamp(10px,3.1vmin,17px);}
+  .win .cap{color:var(--sel);}
+  #dlg{left:4%;right:4%;bottom:3%;min-height:20%;display:none;}
+  #dlg .name{color:var(--sel);font-weight:bold;margin-bottom:2px;}
+  #dlg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);
+    animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #choices{position:absolute;right:4%;bottom:calc(3% + 22%);display:none;min-width:36%;}
+  #choices .opt{padding:2px 6px 2px 20px;position:relative;cursor:pointer;}
+  #choices .opt.on::before{content:'▶';position:absolute;left:4px;color:var(--sel);}
+  /* battle */
+  #bStatus{left:3%;bottom:3%;width:44%;display:none;font-size:clamp(9px,2.7vmin,15px);}
+  #bStatus .bar{height:7px;background:#000;border:1px solid #6a7;margin:2px 0 5px;border-radius:2px;overflow:hidden;}
+  #bStatus .bar i{display:block;height:100%;}
+  #bMenu{right:3%;bottom:3%;width:44%;display:none;}
+  #bMenu .opt{padding:2px 6px 2px 22px;position:relative;cursor:pointer;}
+  #bMenu .opt.on::before{content:'▶';position:absolute;left:6px;color:var(--sel);}
+  #bMenu .opt.dis{color:#6a7092;}
+  #bMsg{left:3%;right:3%;bottom:3%;min-height:16%;display:none;}
+  #bMsg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #prep{left:3%;top:3%;display:none;font-size:clamp(9px,2.6vmin,14px);padding:5px 9px;}
+  #zoom{position:absolute;right:3%;top:3%;display:none;flex-direction:column;gap:4px;align-items:flex-end;z-index:6;}
+  #zoom .zlvl{background:var(--win);border:3px solid var(--winb);border-radius:4px;color:#fff;
+    padding:4px 9px;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;}
+  #zoom .zb{background:#3858a8;border:2px solid #fff;border-radius:6px;color:#fff;cursor:pointer;
+    padding:6px 10px;font-family:inherit;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;
+    box-shadow:0 2px 0 #12244f;}
+  #zoom .zb:active{transform:translateY(2px);box-shadow:none;}
+  #zoom .zb:disabled{background:#33395a;color:#7078a0;border-color:#556;cursor:default;box-shadow:none;}
+
+  /* ===== detail +1/+2 : classic FF-style blue command window ===== */
+  #screen.hi .win, #screen.hi #zoom .zlvl{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb 0%,#14238a 55%,#0d1a6e 100%);
+    box-shadow:inset 0 0 0 2px #14239a, inset 0 0 0 4px #7aa0ff, 0 0 0 2px #0a1240, 0 2px 6px rgba(0,0,0,.5);
+    border-radius:7px;
+    color:#fff;
+  }
+  #screen.hi .win .cap, #screen.hi #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.hi #zoom .zb{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb,#14238a);
+    box-shadow:inset 0 0 0 2px #7aa0ff, 0 3px 0 #0a1240;
+    border-radius:7px;
+  }
+  #screen.hi #zoom .zb:active{transform:translateY(2px);box-shadow:inset 0 0 0 2px #7aa0ff;}
+  #screen.hi #zoom .zb:disabled{background:#2a3560;color:#8a92c0;border-color:#8fa0d8;box-shadow:none;}
+
+  /* ===== detail +3 : well close-up "inspect" mode ===== */
+  /* the close-up art is shown as a DOM layer, NOT on the 256x224 canvas: drawing it there
+     squeezed a ~900px-tall source into ~180px before the canvas got scaled back up.
+     Box = FOCUS_AREA {x:16,y:8,w:224,h:180} of the 256x224 frame, in percent. */
+  #focusImg{position:absolute;left:6.25%;top:3.5714%;width:87.5%;height:80.3571%;
+    object-fit:contain;object-position:center;image-rendering:pixelated;
+    display:none;z-index:3;pointer-events:none;}
+  #focusImg.full{left:0;top:0;width:100%;height:100%;object-fit:cover;} /* lookout view is full-bleed */
+  #screen.lod3 #focusImg.on{display:block;}
+  #focus{position:absolute;left:0;right:0;bottom:5%;display:none;flex-direction:column;
+    align-items:center;gap:6px;z-index:7;pointer-events:none;}
+  #focus .fcap{
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#fff;padding:6px 22px;
+    letter-spacing:.18em;font-size:clamp(12px,3.6vmin,20px);text-shadow:2px 2px 0 #000;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 14px rgba(0,0,0,.7);}
+  #focus .fhint{color:#b9c6ee;font-size:clamp(9px,2.6vmin,14px);text-shadow:1px 1px 0 #000;}
+  #screen.lod3 #focus{display:flex;}
+  #screen.lod3 #prep{display:none !important;}
+  #screen.lod3 #zoom .zlvl{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 3px 10px rgba(0,0,0,.6);
+    color:#fff;letter-spacing:.08em;}
+  #screen.lod3 #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.lod3 #zoom .zb{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#243059,#0b1024);
+    box-shadow:inset 0 0 0 2px #6d84c8, 0 3px 0 #05070d;}
+  #screen.lod3 #zoom #zoomIn{display:none;}
+  #screen.lod3.tower #zoom #zoomIn{display:block;}   /* climbing still needs ＋拡大 */
+  #screen.lod3.room #zoom #zoomIn{display:block;}    /* +2 room scene can still zoom to +3 */
+  /* クラス名は .foe（敵ラベル）と衝突させないこと: #screen に .foe を付けると
+     .foe{position:absolute;transform:translateX(-50%)} を拾って画面ごとずれる。 */
+  #screen.lod3.foezoom #zoom #zoomIn{display:block;} /* 戦闘 +2（敵の拡大）はまだ +3 に寄れる */
+  /* 戦闘 +2/+3 の画面割り: 上=敵名とヒント / その下=敵HP / 中央=敵の画 /
+     右下=弱点(+3) / 左下=味方ステータス（従来位置のまま残す）。
+     どれも重ならないよう帯で分けている（味方HPを畳まないのが前提）。 */
+  #screen.lod3.foezoom #focus,
+  #screen.lod3.foe3    #focus{top:2%;bottom:auto;}
+  #screen.lod3 #bStatus{z-index:8;}                  /* 画の DOM 層(#focusImg)より前に出す */
+  #screen.lod3.foezoom #focusImg,
+  #screen.lod3.foe3    #focusImg{top:18%;height:52%;}   /* +2/+3 とも同じ帯・同じ精細経路 */
+  #screen.lod3.foe3 #focusMsg{top:auto;bottom:21%;left:50%;right:4%;}  /* 味方ステータスの右隣 */
+  /* コマンド窓とメッセージ窓だけ畳む（inline の display は残るので +1 で元の窓が戻る） */
+  #screen.lod3 #bMenu, #screen.lod3 #bMsg{display:none !important;}
+  #focusMsg{position:absolute;left:8%;right:8%;top:16%;display:none;z-index:8;pointer-events:none;
+    background:linear-gradient(180deg,rgba(26,35,64,.92) 0%,rgba(11,16,36,.92) 60%,rgba(5,7,13,.94) 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#eef3ff;padding:10px 14px;line-height:1.6;
+    font-size:clamp(10px,3vmin,16px);text-shadow:2px 2px 0 #000;letter-spacing:.04em;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 16px rgba(0,0,0,.75);}
+  #focusMsg .gain{color:#ffe08a;}
+  #screen.lod3 #focusMsg.on{display:block;}
+  /* dice */
+  #dice{position:absolute;left:50%;top:30%;transform:translateX(-50%);display:none;gap:8px;z-index:5;}
+  #dice.shake{animation:diceshake .1s infinite;}
+  @keyframes diceshake{
+    0%{transform:translateX(-50%) translateY(0) rotate(0)}
+    30%{transform:translateX(-51%) translateY(-4px) rotate(-8deg)}
+    60%{transform:translateX(-49%) translateY(3px) rotate(7deg)}
+    100%{transform:translateX(-50%) translateY(0) rotate(0)}}
+  .die{width:clamp(24px,7.5vmin,44px);aspect-ratio:1;background:#fff;border:2px solid #000;
+    border-radius:6px;position:relative;box-shadow:0 3px 0 #888;}
+  .die.roll{animation:diehop .12s infinite alternate;}
+  @keyframes diehop{from{transform:translateY(0) rotate(-10deg)}to{transform:translateY(-3px) rotate(12deg)}}
+  .die .p{position:absolute;width:18%;aspect-ratio:1;background:#000;border-radius:50%;}
+  .die .n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:#111;font-weight:700;font-size:clamp(13px,4.2vmin,26px);}
+  .die .lbl{position:absolute;left:0;right:0;bottom:-1.15em;text-align:center;color:#cdd;
+    font-size:clamp(7px,2vmin,11px);text-shadow:1px 1px 0 #000;}
+  /* enemy HP labels */
+  #foes{position:absolute;inset:0;display:none;pointer-events:none;z-index:4;}
+  .foe{position:absolute;transform:translateX(-50%);text-align:center;width:26%;
+    font-size:clamp(8px,2.4vmin,13px);color:#fff;text-shadow:1px 1px 0 #000;line-height:1.1;}
+  .foe .fn{color:#ffcf6a;white-space:nowrap;}
+  .foe .fbar{height:5px;background:#000;border:1px solid #b55;border-radius:2px;margin:1px auto;width:80%;overflow:hidden;}
+  .foe .fbar i{display:block;height:100%;background:#e04040;}
+  .foe .fhp{font-size:.82em;color:#eee;}
+  /* 詳細度+1（通常の戦闘画面）では敵HPを伏せる。HPは+2/+3（対象の拡大表示）でだけ明かす。 */
+  .foe .fbar, .foe .fhp{display:none;}
+  /* +1 の対象選択中は、狙っている敵の名前を光らせる（複数敵の個別選択の手掛かり） */
+  #foes.picking .foe.sel .fn{color:#fff;text-shadow:0 0 6px #ffcf6a,0 0 2px #ffcf6a,1px 1px 0 #000;}
+  #foes.picking .foe.sel .fn::before{content:'▶';color:#ffcf6a;margin-right:2px;}
+  /* 詳細度+2/+3 : 対象の敵だけを 1 体表示（名前は #focus の見出しが出すので畳む） */
+  #foes.zoom .foe{display:none;}
+  #foes.zoom .foe.sel{display:block;left:50% !important;top:15% !important;width:70%;
+    font-size:clamp(10px,3vmin,17px);}
+  #foes.zoom .foe.sel .fn{display:none;}
+  #foes.zoom .foe.sel .fbar{display:block;height:8px;width:64%;border-radius:3px;}
+  #foes.zoom .foe.sel .fhp{display:block;font-size:1em;color:#fff;letter-spacing:.06em;}
+  /* title / end */
+  .full{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;
+    justify-content:center;color:#fff;text-align:center;background:rgba(0,0,10,.55);gap:10px;}
+  .full h1{font-size:clamp(18px,7vmin,44px);margin:0;color:#ffe040;text-shadow:2px 2px 0 #000,0 0 12px #b60;}
+  .full .sub{color:#cdd; font-size:clamp(10px,3vmin,16px);}
+  .full .press{margin-top:14px;color:#ffe040;animation:blink 1.1s steps(2) infinite;font-size:clamp(11px,3.4vmin,18px);}
+  @keyframes blink{50%{opacity:0}}
+  /* touch controls */
+  #pad{position:absolute;left:2%;bottom:2%;width:34vmin;height:34vmin;display:none;opacity:.75;touch-action:none;}
+  #pad .k{position:absolute;background:#2a2f4a;border:2px solid #cfd;border-radius:8px;color:#cfd;
+    display:flex;align-items:center;justify-content:center;font-size:5vmin;}
+  #pad .up{left:34%;top:0;width:32%;height:34%;} #pad .dn{left:34%;bottom:0;width:32%;height:34%;}
+  #pad .lf{left:0;top:34%;width:34%;height:32%;} #pad .rt{right:0;top:34%;width:34%;height:32%;}
+  #btns{position:absolute;right:2%;bottom:2%;display:none;gap:3vmin;opacity:.8;touch-action:none;}
+  #btns .b{width:14vmin;height:14vmin;border-radius:50%;background:#3858a8;border:3px solid #fff;
+    color:#fff;font-size:5vmin;display:flex;align-items:center;justify-content:center;}
+  #btns .b.b2{background:#a03028;}
+</style>
+
+<div id="wrap"><div id="screen">
+  <canvas id="cv" width="256" height="224"></canvas>
+  <img id="focusImg" alt="">
+
+  <div id="prep" class="win"><span id="prepLbl"></span> <span id="prepN" class="cap">0/3</span></div>
+
+  <div id="zoom">
+    <div class="zlvl"><span id="zlvlLbl">しょうさいど</span> <span id="zlvlN" class="cap">0</span></div>
+    <button id="zoomIn" class="zb">＋ ズームイン</button>
+    <button id="zoomOut" class="zb">－ ズームアウト</button>
+  </div>
+
+  <div id="focusMsg"></div>
+
+  <div id="focus">
+    <div class="fcap"></div>
+    <div class="fhint">十字キー / －縮小 で戻る</div>
+  </div>
+
+  <div id="dlg" class="win"><div class="name" id="dName"></div><div id="dText"></div><span class="adv">▼</span></div>
+  <div id="choices" class="win"></div>
+
+  <div id="bStatus" class="win"></div>
+  <div id="bMenu" class="win"></div>
+  <div id="bMsg" class="win"><span id="bMsgT"></span><span class="adv">▼</span></div>
+  <div id="foes"></div>
+  <div id="dice"><div class="die" id="d1"></div><div class="die" id="d2"></div></div>
+
+  <div id="title" class="full">
+    <h1>PERCEPTIVE WORLD</h1>
+    <div class="sub" id="ttlA"></div>
+    <div class="sub" id="ttlB" style="font-size:.8em;opacity:.8"></div>
+    <div class="press">PRESS Z / TAP</div>
+  </div>
+  <div id="win" class="full"><h1 id="winTtl">クリア！</h1><div class="sub" id="winSub"></div><div class="press">PRESS Z / TAP</div></div>
+  <div id="over" class="full"><h1 style="color:#e55" id="overTtl">意識が途切れた…</h1><div class="sub" id="overSub">町の広場で目を覚ました。</div><div class="press">PRESS Z でさいちょうせん</div></div>
+
+  <div id="pad">
+    <div class="k up" data-k="up">▲</div><div class="k dn" data-k="down">▼</div>
+    <div class="k lf" data-k="left">◀</div><div class="k rt" data-k="right">▶</div>
+  </div>
+  <div id="cluepanel" style="position:absolute;inset:6% 5%;display:none;background:var(--win);
+    border:2px solid var(--winb);border-radius:6px;padding:2.4vmin;overflow:auto;
+    font-size:clamp(8px,2.3vmin,14px);line-height:1.55;color:var(--txt);z-index:9">
+    <div style="color:var(--sel);margin-bottom:.6em">■ 手がかり <span id="clueN"></span></div>
+    <div id="clueList"></div>
+    <div style="opacity:.65;margin-top:.8em;font-size:.85em">X / B で閉じる</div>
+  </div>
+  <div id="btns"><div class="b b2" data-k="cancel">B</div><div class="b" data-k="ok">A</div></div>
+</div></div>
+

@@ -1,0 +1,1494 @@
+<!-- GENERATED FILE — 編集しないこと。
+     source: design/scenario-foghorn.yaml
+     engine: tools/engine.js
+     build : python3 tools/build_scenario.py design/scenario-foghorn.yaml -o foghorn-gen.html
+-->
+<!-- perceptive-world — 2D RPG demo (Famicom/SFC style)
+     scenario: stacks (「閉架書庫の夜」/ 探索主体・戦闘最小)
+     rules: 2D6+mod, crit=12, fumble=2 ／ HP と SAN（正気度）の二本立て
+     ※ 本ファイルは埋め込みアトラスを持たない（プロシージャル描画のみ）。
+       ゴブリン版 index.html とはエンジン構造だけを共有する独立シナリオ。 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Perceptive World</title>
+<style>
+  :root{
+    --win:#182848; --winb:#f8f8f8; --wind:#3858a8;
+    --txt:#ffffff; --sel:#ffe040; --dim:#a8b0d0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;
+    font-family:'DotGothic16','Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;}
+  #wrap{position:fixed;inset:0;touch-action:none;display:flex;align-items:center;justify-content:center;}
+  #screen{position:relative;touch-action:manipulation;width:min(100vw, calc(100vh*8/7));height:min(100vh, calc(100vw*7/8));
+    background:#000;overflow:hidden;box-shadow:0 0 0 3px #333, 0 0 40px #000;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;
+    image-rendering:crisp-edges;}
+  /* retro windows */
+  .win{position:absolute;background:var(--win);border:3px solid var(--winb);
+    border-radius:4px;color:var(--txt);padding:8px 10px;line-height:1.55;
+    text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;
+    font-size:clamp(10px,3.1vmin,17px);}
+  .win .cap{color:var(--sel);}
+  #dlg{left:4%;right:4%;bottom:3%;min-height:20%;display:none;}
+  #dlg .name{color:var(--sel);font-weight:bold;margin-bottom:2px;}
+  #dlg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);
+    animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #choices{position:absolute;right:4%;bottom:calc(3% + 22%);display:none;min-width:36%;}
+  #choices .opt{padding:2px 6px 2px 20px;position:relative;cursor:pointer;}
+  #choices .opt.on::before{content:'▶';position:absolute;left:4px;color:var(--sel);}
+  /* battle */
+  #bStatus{left:3%;bottom:3%;width:44%;display:none;font-size:clamp(9px,2.7vmin,15px);}
+  #bStatus .bar{height:7px;background:#000;border:1px solid #6a7;margin:2px 0 5px;border-radius:2px;overflow:hidden;}
+  #bStatus .bar i{display:block;height:100%;}
+  #bMenu{right:3%;bottom:3%;width:44%;display:none;}
+  #bMenu .opt{padding:2px 6px 2px 22px;position:relative;cursor:pointer;}
+  #bMenu .opt.on::before{content:'▶';position:absolute;left:6px;color:var(--sel);}
+  #bMenu .opt.dis{color:#6a7092;}
+  #bMsg{left:3%;right:3%;bottom:3%;min-height:16%;display:none;}
+  #bMsg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #prep{left:3%;top:3%;display:none;font-size:clamp(9px,2.6vmin,14px);padding:5px 9px;}
+  #zoom{position:absolute;right:3%;top:3%;display:none;flex-direction:column;gap:4px;align-items:flex-end;z-index:6;}
+  #zoom .zlvl{background:var(--win);border:3px solid var(--winb);border-radius:4px;color:#fff;
+    padding:4px 9px;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;}
+  #zoom .zb{background:#3858a8;border:2px solid #fff;border-radius:6px;color:#fff;cursor:pointer;
+    padding:6px 10px;font-family:inherit;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;
+    box-shadow:0 2px 0 #12244f;}
+  #zoom .zb:active{transform:translateY(2px);box-shadow:none;}
+  #zoom .zb:disabled{background:#33395a;color:#7078a0;border-color:#556;cursor:default;box-shadow:none;}
+
+  /* ===== detail +1/+2 : classic FF-style blue command window ===== */
+  #screen.hi .win, #screen.hi #zoom .zlvl{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb 0%,#14238a 55%,#0d1a6e 100%);
+    box-shadow:inset 0 0 0 2px #14239a, inset 0 0 0 4px #7aa0ff, 0 0 0 2px #0a1240, 0 2px 6px rgba(0,0,0,.5);
+    border-radius:7px;
+    color:#fff;
+  }
+  #screen.hi .win .cap, #screen.hi #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.hi #zoom .zb{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb,#14238a);
+    box-shadow:inset 0 0 0 2px #7aa0ff, 0 3px 0 #0a1240;
+    border-radius:7px;
+  }
+  #screen.hi #zoom .zb:active{transform:translateY(2px);box-shadow:inset 0 0 0 2px #7aa0ff;}
+  #screen.hi #zoom .zb:disabled{background:#2a3560;color:#8a92c0;border-color:#8fa0d8;box-shadow:none;}
+
+  /* ===== detail +3 : well close-up "inspect" mode ===== */
+  /* the close-up art is shown as a DOM layer, NOT on the 256x224 canvas: drawing it there
+     squeezed a ~900px-tall source into ~180px before the canvas got scaled back up.
+     Box = FOCUS_AREA {x:16,y:8,w:224,h:180} of the 256x224 frame, in percent. */
+  #focusImg{position:absolute;left:6.25%;top:3.5714%;width:87.5%;height:80.3571%;
+    object-fit:contain;object-position:center;image-rendering:pixelated;
+    display:none;z-index:3;pointer-events:none;}
+  #focusImg.full{left:0;top:0;width:100%;height:100%;object-fit:cover;} /* lookout view is full-bleed */
+  #screen.lod3 #focusImg.on{display:block;}
+  #focus{position:absolute;left:0;right:0;bottom:5%;display:none;flex-direction:column;
+    align-items:center;gap:6px;z-index:7;pointer-events:none;}
+  #focus .fcap{
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#fff;padding:6px 22px;
+    letter-spacing:.18em;font-size:clamp(12px,3.6vmin,20px);text-shadow:2px 2px 0 #000;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 14px rgba(0,0,0,.7);}
+  #focus .fhint{color:#b9c6ee;font-size:clamp(9px,2.6vmin,14px);text-shadow:1px 1px 0 #000;}
+  #screen.lod3 #focus{display:flex;}
+  #screen.lod3 #prep{display:none !important;}
+  #screen.lod3 #zoom .zlvl{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 3px 10px rgba(0,0,0,.6);
+    color:#fff;letter-spacing:.08em;}
+  #screen.lod3 #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.lod3 #zoom .zb{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#243059,#0b1024);
+    box-shadow:inset 0 0 0 2px #6d84c8, 0 3px 0 #05070d;}
+  #screen.lod3 #zoom #zoomIn{display:none;}
+  #screen.lod3.tower #zoom #zoomIn{display:block;}   /* climbing still needs ＋拡大 */
+  #screen.lod3.room #zoom #zoomIn{display:block;}    /* +2 room scene can still zoom to +3 */
+  /* クラス名は .foe（敵ラベル）と衝突させないこと: #screen に .foe を付けると
+     .foe{position:absolute;transform:translateX(-50%)} を拾って画面ごとずれる。 */
+  #screen.lod3.foezoom #zoom #zoomIn{display:block;} /* 戦闘 +2（敵の拡大）はまだ +3 に寄れる */
+  /* 戦闘 +2/+3 の画面割り: 上=敵名とヒント / その下=敵HP / 中央=敵の画 /
+     右下=弱点(+3) / 左下=味方ステータス（従来位置のまま残す）。
+     どれも重ならないよう帯で分けている（味方HPを畳まないのが前提）。 */
+  #screen.lod3.foezoom #focus,
+  #screen.lod3.foe3    #focus{top:2%;bottom:auto;}
+  #screen.lod3 #bStatus{z-index:8;}                  /* 画の DOM 層(#focusImg)より前に出す */
+  #screen.lod3.foezoom #focusImg,
+  #screen.lod3.foe3    #focusImg{top:18%;height:52%;}   /* +2/+3 とも同じ帯・同じ精細経路 */
+  #screen.lod3.foe3 #focusMsg{top:auto;bottom:21%;left:50%;right:4%;}  /* 味方ステータスの右隣 */
+  /* コマンド窓とメッセージ窓だけ畳む（inline の display は残るので +1 で元の窓が戻る） */
+  #screen.lod3 #bMenu, #screen.lod3 #bMsg{display:none !important;}
+  #focusMsg{position:absolute;left:8%;right:8%;top:16%;display:none;z-index:8;pointer-events:none;
+    background:linear-gradient(180deg,rgba(26,35,64,.92) 0%,rgba(11,16,36,.92) 60%,rgba(5,7,13,.94) 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#eef3ff;padding:10px 14px;line-height:1.6;
+    font-size:clamp(10px,3vmin,16px);text-shadow:2px 2px 0 #000;letter-spacing:.04em;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 16px rgba(0,0,0,.75);}
+  #focusMsg .gain{color:#ffe08a;}
+  #screen.lod3 #focusMsg.on{display:block;}
+  /* dice */
+  #dice{position:absolute;left:50%;top:30%;transform:translateX(-50%);display:none;gap:8px;z-index:5;}
+  #dice.shake{animation:diceshake .1s infinite;}
+  @keyframes diceshake{
+    0%{transform:translateX(-50%) translateY(0) rotate(0)}
+    30%{transform:translateX(-51%) translateY(-4px) rotate(-8deg)}
+    60%{transform:translateX(-49%) translateY(3px) rotate(7deg)}
+    100%{transform:translateX(-50%) translateY(0) rotate(0)}}
+  .die{width:clamp(24px,7.5vmin,44px);aspect-ratio:1;background:#fff;border:2px solid #000;
+    border-radius:6px;position:relative;box-shadow:0 3px 0 #888;}
+  .die.roll{animation:diehop .12s infinite alternate;}
+  @keyframes diehop{from{transform:translateY(0) rotate(-10deg)}to{transform:translateY(-3px) rotate(12deg)}}
+  .die .p{position:absolute;width:18%;aspect-ratio:1;background:#000;border-radius:50%;}
+  .die .n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:#111;font-weight:700;font-size:clamp(13px,4.2vmin,26px);}
+  .die .lbl{position:absolute;left:0;right:0;bottom:-1.15em;text-align:center;color:#cdd;
+    font-size:clamp(7px,2vmin,11px);text-shadow:1px 1px 0 #000;}
+  /* enemy HP labels */
+  #foes{position:absolute;inset:0;display:none;pointer-events:none;z-index:4;}
+  .foe{position:absolute;transform:translateX(-50%);text-align:center;width:26%;
+    font-size:clamp(8px,2.4vmin,13px);color:#fff;text-shadow:1px 1px 0 #000;line-height:1.1;}
+  .foe .fn{color:#ffcf6a;white-space:nowrap;}
+  .foe .fbar{height:5px;background:#000;border:1px solid #b55;border-radius:2px;margin:1px auto;width:80%;overflow:hidden;}
+  .foe .fbar i{display:block;height:100%;background:#e04040;}
+  .foe .fhp{font-size:.82em;color:#eee;}
+  /* 詳細度+1（通常の戦闘画面）では敵HPを伏せる。HPは+2/+3（対象の拡大表示）でだけ明かす。 */
+  .foe .fbar, .foe .fhp{display:none;}
+  /* +1 の対象選択中は、狙っている敵の名前を光らせる（複数敵の個別選択の手掛かり） */
+  #foes.picking .foe.sel .fn{color:#fff;text-shadow:0 0 6px #ffcf6a,0 0 2px #ffcf6a,1px 1px 0 #000;}
+  #foes.picking .foe.sel .fn::before{content:'▶';color:#ffcf6a;margin-right:2px;}
+  /* 詳細度+2/+3 : 対象の敵だけを 1 体表示（名前は #focus の見出しが出すので畳む） */
+  #foes.zoom .foe{display:none;}
+  #foes.zoom .foe.sel{display:block;left:50% !important;top:15% !important;width:70%;
+    font-size:clamp(10px,3vmin,17px);}
+  #foes.zoom .foe.sel .fn{display:none;}
+  #foes.zoom .foe.sel .fbar{display:block;height:8px;width:64%;border-radius:3px;}
+  #foes.zoom .foe.sel .fhp{display:block;font-size:1em;color:#fff;letter-spacing:.06em;}
+  /* title / end */
+  .full{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;
+    justify-content:center;color:#fff;text-align:center;background:rgba(0,0,10,.55);gap:10px;}
+  .full h1{font-size:clamp(18px,7vmin,44px);margin:0;color:#ffe040;text-shadow:2px 2px 0 #000,0 0 12px #b60;}
+  .full .sub{color:#cdd; font-size:clamp(10px,3vmin,16px);}
+  .full .press{margin-top:14px;color:#ffe040;animation:blink 1.1s steps(2) infinite;font-size:clamp(11px,3.4vmin,18px);}
+  @keyframes blink{50%{opacity:0}}
+  /* touch controls */
+  #pad{position:absolute;left:2%;bottom:2%;width:34vmin;height:34vmin;display:none;opacity:.75;touch-action:none;}
+  #pad .k{position:absolute;background:#2a2f4a;border:2px solid #cfd;border-radius:8px;color:#cfd;
+    display:flex;align-items:center;justify-content:center;font-size:5vmin;}
+  #pad .up{left:34%;top:0;width:32%;height:34%;} #pad .dn{left:34%;bottom:0;width:32%;height:34%;}
+  #pad .lf{left:0;top:34%;width:34%;height:32%;} #pad .rt{right:0;top:34%;width:34%;height:32%;}
+  #btns{position:absolute;right:2%;bottom:2%;display:none;gap:3vmin;opacity:.8;touch-action:none;}
+  #btns .b{width:14vmin;height:14vmin;border-radius:50%;background:#3858a8;border:3px solid #fff;
+    color:#fff;font-size:5vmin;display:flex;align-items:center;justify-content:center;}
+  #btns .b.b2{background:#a03028;}
+</style>
+
+<div id="wrap"><div id="screen">
+  <canvas id="cv" width="256" height="224"></canvas>
+  <img id="focusImg" alt="">
+
+  <div id="prep" class="win"><span id="prepLbl"></span> <span id="prepN" class="cap">0/3</span></div>
+
+  <div id="zoom">
+    <div class="zlvl"><span id="zlvlLbl">しょうさいど</span> <span id="zlvlN" class="cap">0</span></div>
+    <button id="zoomIn" class="zb">＋ ズームイン</button>
+    <button id="zoomOut" class="zb">－ ズームアウト</button>
+  </div>
+
+  <div id="focusMsg"></div>
+
+  <div id="focus">
+    <div class="fcap"></div>
+    <div class="fhint">十字キー / －縮小 で戻る</div>
+  </div>
+
+  <div id="dlg" class="win"><div class="name" id="dName"></div><div id="dText"></div><span class="adv">▼</span></div>
+  <div id="choices" class="win"></div>
+
+  <div id="bStatus" class="win"></div>
+  <div id="bMenu" class="win"></div>
+  <div id="bMsg" class="win"><span id="bMsgT"></span><span class="adv">▼</span></div>
+  <div id="foes"></div>
+  <div id="dice"><div class="die" id="d1"></div><div class="die" id="d2"></div></div>
+
+  <div id="title" class="full">
+    <h1>PERCEPTIVE WORLD</h1>
+    <div class="sub" id="ttlA"></div>
+    <div class="sub" id="ttlB" style="font-size:.8em;opacity:.8"></div>
+    <div class="press">PRESS Z / TAP</div>
+  </div>
+  <div id="win" class="full"><h1 id="winTtl">クリア！</h1><div class="sub" id="winSub"></div><div class="press">PRESS Z / TAP</div></div>
+  <div id="over" class="full"><h1 style="color:#e55" id="overTtl">意識が途切れた…</h1><div class="sub" id="overSub">町の広場で目を覚ました。</div><div class="press">PRESS Z でさいちょうせん</div></div>
+
+  <div id="pad">
+    <div class="k up" data-k="up">▲</div><div class="k dn" data-k="down">▼</div>
+    <div class="k lf" data-k="left">◀</div><div class="k rt" data-k="right">▶</div>
+  </div>
+  <div id="cluepanel" style="position:absolute;inset:6% 5%;display:none;background:var(--win);
+    border:2px solid var(--winb);border-radius:6px;padding:2.4vmin;overflow:auto;
+    font-size:clamp(8px,2.3vmin,14px);line-height:1.55;color:var(--txt);z-index:9">
+    <div style="color:var(--sel);margin-bottom:.6em">■ 手がかり <span id="clueN"></span></div>
+    <div id="clueList"></div>
+    <div style="opacity:.65;margin-top:.8em;font-size:.85em">X / B で閉じる</div>
+  </div>
+  <div id="btns"><div class="b b2" data-k="cancel">B</div><div class="b" data-k="ok">A</div></div>
+</div></div>
+
+<script>
+"use strict";
+// ============================================================================
+//  perceptive-world — scenario runtime（フェーズA）
+//
+//  本ファイルはシナリオ固有の記述を一切持たない。すべての内容は
+//  design/scenario-*.yaml から SCENARIO として注入される。
+//  生成は tools/build_scenario.py が行う（YAML → JSON 埋め込み → 単一HTML）。
+//
+//  フェーズC（手書きの stacks.html）との違いは2点だけ:
+//    1. シナリオがデータであること
+//    2. 乱数がシード付きであること（決定論的リプレイ）
+//  判定規約・SAN仕様・バランスはフェーズCと同一に保たれている。
+// ============================================================================
+const SCENARIO = {"meta":{"id":"foghorn","title":"霧笛の鳴る町","subtitle":"クトゥルフ神話TRPG風シナリオ / 2D6判定","original":true,"intro_name":"1928年 コールドハーバー","intro":"三日前、灯台守の息子が消えた。遺体は上がらない——この町では、一度も。町で3つまで調査を行い、南の道から岬へ向かえ。"},"character":{"hp":20,"attributes":{"str":8,"wil":8,"agi":9}},"rules":{"dice_convention":"2D6+修正（探索・戦闘・SAN すべて）","crit":12,"fumble":2,"san":{"mode":"bar","start":20,"max":20,"check":{"stat":"wil"},"on_zero":{"ending":"insane"}},"time":{"label":"ちょうさ","budget":3,"exhausted_text":"（調査は3つまで。夜が明ける前に岬へ向かおう。）"},"exclusive_groups":[]},"vars":{"hit":{"name":"命中"},"dmg":{"name":"ダメージ"},"stealth":{"name":"隠密"}},"scopes":["priest","unclean","human","physical","ritual"],"items":{"sedative":{"name":"鎮静剤","desc":"戦闘中に使用。HPを回復し、SANを少し戻す"}},"clues":{"tideword":{"name":"潮の刻の韻文","note":"祭司に通じる言葉。儀式が深く届く"},"tidetime":{"name":"潮の刻","note":"干潮は午前三時。狙いが落ち着く"},"harpoon":{"name":"錆びた銛","note":"素手よりずっと深く届く"},"reconmemo":{"name":"岩場の記憶","note":"裂け目と見張りの位置。忍び寄れる"}},"tiles":{"walkable":["=",",","p","f"],"passable_extra":[],"art":{"w":"water","p":"pier","=":"stone",",":"turf","T":"tree","x":"rock","f":"cavefloor","W":"tide","M":"encounter","B":"encounter"}},"maps":{"town":{"caption":"コールドハーバー","start":{"x":10,"y":7,"dir":"down"},"light":0,"fog":true,"grade":{"sat":0.8,"temp":-0.02,"lift":0.05,"gamma":1.04},"rows":["wwwwwwwwwwwwwwwwwwww","wwwwwwwwwppwwwwwwwww","=====,,,,pp,,,,,,===","=F===,,,,==,,,,,,G==","=====,,,,==,,,,,,,==","===,,,,,,,,,,,,,,,==","==T,,,,,,,,,,,,,,T==","==,,,,,,,,,,,,,,,,,=","=L,,,,,,,,,,,,,,,,C=","==,,,,,,,,,,,,,,,,,=","==,,,,,T,,,,,,T,,,,=","==,,,,,,,,,,,,,,,,,=","===,,,,,,,,,,,,,,,==","====,,,,,,,,,,,,,===","=====,R,,,,,,,X,,===","xxxxxxxxxxxxxxxxxxxx"]},"cave":{"caption":"海蝕洞","start":{"x":1,"y":1,"dir":"right"},"light":84,"grade":{"sat":0.72,"temp":-0.01,"lift":0.0,"gamma":1.18},"enter_text":"潮の匂いが濃い。奥から、規則正しい低い音——霧笛に似た何かが、岩を伝って響いてくる。","rows":["xxxxxxxxxxxxxxxxxx","xffMfxxxxxxxxxxxxx","xfxxfxxxxxxxxxxxxx","xfxxffffMffxxxxxxx","xfxxxxxxxxfxxxxxxx","xffffxxxxxfxxxxxxx","xxxxfxxxxxfffffxxx","xxxxfffMffxxxxfxxx","xxxxxxxxxfxxxxfxxx","xxxxxxxWWfWxxxfxxx","xxxxxxWWWfWxxffxxx","xxxxffffffffffxxxx","xxxxfffffBffffxxxx","xxxxxxxxxxxxxxxxxx"],"encounters":{"3,1":{"name":"！ 気配","intro":"見張りの信徒 が こちらの気配を探っている。","foes":["cultist"],"cleared_tile":"f","avoid":{"label":"身を潜めてやり過ごす【敏捷判定 目標8】","check":{"stat":"agi","target":8,"mod_from":["stealth"]},"on_success":{"text":"息を殺し、脇をすり抜けた。"},"on_failure":{"text":"濡れた岩が鳴った。向き直られる。"}}},"8,3":{"name":"！ 気配","intro":"深きもの が こちらの気配を探っている。","foes":["deep"],"cleared_tile":"f","san":{"when":{"not":{"flag":"seen_unclean"}},"unlocks":"seen_unclean","name":"！ 正気度チェック","text":"松明の輪の中に、それは立っていた。人の背丈で、人の歩き方をしない。鰓が、乾いた音を立てて開く。","target":8,"loss":[0,3]},"avoid":{"label":"身を潜めてやり過ごす【敏捷判定 目標8】","check":{"stat":"agi","target":8,"mod_from":["stealth"]},"on_success":{"text":"息を殺し、脇をすり抜けた。"},"on_failure":{"text":"濡れた岩が鳴った。向き直られる。"}}},"7,7":{"name":"！ 気配","intro":"信徒 ×2 が こちらの気配を探っている。","foes":["cultist","cultist"],"cleared_tile":"f","avoid":{"label":"身を潜めてやり過ごす【敏捷判定 目標8】","check":{"stat":"agi","target":8,"mod_from":["stealth"]},"on_success":{"text":"松明の輪の外を回り込んだ。"},"on_failure":{"text":"足元の貝殻が鳴った。二人が振り向く。"}}},"9,12":{"name":"最奥","intro":"祭壇の間だ。潮騒に混じって、詠唱が聞こえる。","fight_label":"踏み込む","foes":["priest","deep"],"cleared_tile":"f","san":{"when":{"not":{"flag":"seen_priest"}},"unlocks":"seen_priest","name":"！ 正気度チェック","text":"祭壇の向こうで、祭司が振り返った。顔の下半分が、顔ではない。","target":9,"loss":[0,4]},"on_win":{"ending":"clear"}}}}},"spots":{"L":{"name":"ミスカトニック大学 分館","map":"town","icon":"book","states":[{"text":"黴の匂う書庫で、H は町の古い教区簿を繰る。1846年以降、この町の溺死者はひとりも遺体が上がっていない。余白に走り書きされた韻文——潮の刻に唱えるべき言葉が、指先に焼き付いた。","gives":"tideword","vars":{"dmg@ritual":2,"hit@priest":2},"once":true},{"text":"同じ頁を繰り返し読むだけだ。","once":false}]},"C":{"name":"聖ヨナ教会","map":"town","icon":"door","states":[{"text":"牧師は震える手で、乾いた薬包を二つ差し出した。「気付け薬だ。……あれを見たら、正気の側に戻る手綱がいる」。彼は最後まで H の目を見なかった。","items":{"sedative":2},"once":true},{"text":"牧師はもう何も言わない。","once":false}]},"G":{"name":"岬の灯台","map":"town","icon":"tower","states":[{"text":"灯台守は霧笛の記録簿を開いた。「潮が引くのは午前三時。あの晩、霧笛は鳴らしていない。……鳴っていたのは、海の側だ」。潮の刻を知った H の狙いは、落ち着いた。","gives":"tidetime","vars":{"hit":1},"once":true},{"text":"灯台守は海を見たまま黙っている。","once":false}]},"F":{"name":"漁師小屋","map":"town","icon":"locked","states":[{"text":"打ち捨てられた小屋の梁に、錆びた銛が掛かっていた。柄は塩を吸って重い。素手よりは、ずっと深く届く。","gives":"harpoon","vars":{"dmg@physical":2},"once":true},{"text":"ほかに使えるものはない。","once":false}]},"R":{"name":"岬の岩場","map":"town","icon":"carving","states":[{"text":"干潮の岩場を一巡りする。海蝕洞へ降りる裂け目と、見張りの立つ位置を覚えた。最初の一撃は、外さない。","gives":"reconmemo","unlocks":"recon","vars":{"stealth":2},"once":true},{"text":"潮が満ちはじめている。","once":false}]},"X":{"name":"岬への道","map":"town","icon":"signpost","node":"headland"}},"nodes":{"headland":{"name":"岬への道","text":[{"when":{"time_lte":2},"text":"道は二手に分かれる。崖上をたどる小径と、干潮の岩場から海蝕洞へ降りる裂け目。"},{"text":"（まだ何も掴んでいない。町で聞き込みをしよう。）"}],"choices":[{"label":"崖上の小径を行く","when":{"time_lte":2},"goto":{"map":"cave","x":1,"y":1,"dir":"right"}},{"label":"岩場から降りる【敏捷判定 目標8】","when":{"time_lte":2},"check":{"stat":"agi","target":8,"label":"岩場","auto_when":{"flag":"recon"},"auto_text":"偵察の記憶が裂け目へ導く。誰にも見咎められず、洞の入口に立った。（自動成功）","on_success":{"text":"濡れた岩を伝い、音もなく裂け目に降りた。","goto":{"map":"cave","x":1,"y":1,"dir":"right"}},"on_failure":{"text":"足を滑らせ、落石が鳴った——が、身を伏せてやり過ごす。露見はしていない。","goto":{"map":"cave","x":1,"y":1,"dir":"right"}}}},{"label":"町へ戻る","back":true}]}},"enemies":{"cultist":{"name":"信徒","hp":5,"atk":0,"dmg":[1,2],"target":6,"tags":["human"],"art":"cultist"},"deep":{"name":"深きもの","hp":6,"atk":1,"dmg":[1,3],"target":7,"tags":["unclean"],"art":"deep","san_on_crit":2},"priest":{"name":"潮の祭司","hp":18,"atk":2,"dmg":[2,5],"target":8,"tags":["unclean","priest"],"art":"priest","san_on_crit":3}},"combat":{"enemy_target":8,"actions":[{"key":"attack","label":"こうげき","hit":{"stat":"str","mod_from":["hit"]},"damage":{"dice":[1,6],"stat":"str","mod_from":["dmg"]},"vs":{"unclean":-1},"auto_when":{"all":[{"flag":"recon"},{"battle_first":true}]},"fumble_text":"ファンブル！ 手元が狂った。","miss_text":"届かなかった。","kill_text":"崩れ落ちた"},{"key":"ritual","label":"ぎしき","cost":{"san":3},"hit":{"stat":"wil","mod_from":["hit"]},"damage":{"dice":[1,6],"flat":3,"stat":"wil","mod_from":["dmg"]},"vs":{"human":-3},"fumble_text":"ファンブル！ 声が裏返り、言葉が散った。","miss_text":"言葉が届かない。","kill_text":"崩れ落ちた"},{"key":"med","label":"ちんせいざい","consumes":"sedative","heal":{"hp":{"dice":[1,6],"flat":3},"san":1}},{"key":"flee","label":"にげる","ending":"retreat","text":"……岩陰まで退いた。"}],"on_win":null,"on_death":{"ending":"collapse"},"on_insane":{"ending":"insane"}},"endings":{"clear":{"win":true,"title":"夜明け","text":"祭司は潮に還り、霧笛の音が止んだ。H は岩場を這い上がる。東の空が白い。町は、何も知らないままだ。"},"retreat":{"win":false,"title":"撤退","text":"岩陰で夜明けを待った。霧笛は、まだ鳴っている。"},"collapse":{"win":false,"title":"意識が途切れた…","text":"教会の長椅子で目を覚ました。まだ、夜は明けていない。"},"insane":{"win":false,"title":"発狂…","text":"H はもう、霧と潮の区別がつかない。"}}};
+
+// ---------------------------------------------------------------------------
+//  G1: パレット固定とカラーグレーディング（表示層のみ・Canvas2D で完結）
+//
+//  描画コードは色を直接持たず、P[i] を参照する。P は PAL0（固定パレット）に
+//  グレーディングを適用した派生配列で、マップ切替時などに一度だけ作り直す。
+//  ピクセル単位の後処理をしないので費用は「32色ぶんの計算」で済み、
+//  60fps を脅かさない。
+//
+//  * ゲームロジックには一切触れない。P は描画にしか使われない
+//  * 乱数を使わないため、決定論的リプレイに影響しない（純粋関数）
+//  * ?grade=0 で無効化でき、そのとき P は PAL0 と完全一致する
+//
+//  PAL0 は既存の描画色 99 種を Oklab 空間で 32 色へ量子化したもの。
+//  知覚的に孤立した色（金・警告の赤・霧の青など 7 色）は独立枠として保護してある。
+//  最大ずれ ΔOklab=0.053 / 使用頻度で重みづけした平均 0.019。
+// ---------------------------------------------------------------------------
+const PAL0 = [
+  '#101018', '#141a26', '#2a231c', '#2c2438',
+  '#3a3128', '#3c3644', '#2f4a2c', '#54453a',
+  '#4a4a56', '#7a3428', '#3a5a7a', '#3c6240',
+  '#5a5854', '#6a4a8a', '#a8322c', '#7a6a4a',
+  '#4e7a52', '#5d7a50', '#787672', '#4a7f92',
+  '#8a7a30', '#c8503c', '#5c8a5e', '#8d8b86',
+  '#9aa88a', '#8fa8b8', '#c8a84a', '#c8bc98',
+  '#d8d4cc', '#ffd24a', '#e8e0a0', '#cfe8f0',
+];
+const P = PAL0.slice();
+
+// sRGB <-> Oklab。グレーディングは知覚空間で行う（RGB で弄ると色相が転ぶ）
+function srgb2lin(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+function lin2srgb(v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; }
+function hexToOklab(h) {
+  const r = srgb2lin(parseInt(h.slice(1, 3), 16) / 255);
+  const gg = srgb2lin(parseInt(h.slice(3, 5), 16) / 255);
+  const b = srgb2lin(parseInt(h.slice(5, 7), 16) / 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * gg + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * gg + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * gg + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+          1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+          0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+function oklabToHex(L, A, B) {
+  const l = Math.pow(L + 0.3963377774 * A + 0.2158037573 * B, 3);
+  const m = Math.pow(L - 0.1055613458 * A - 0.0638541728 * B, 3);
+  const s = Math.pow(L - 0.0894841775 * A - 1.2914855480 * B, 3);
+  const to = v => {
+    const n = Math.round(Math.min(1, Math.max(0, lin2srgb(v))) * 255);
+    return n.toString(16).padStart(2, '0');
+  };
+  return '#' + to(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+             + to(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+             + to(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+}
+// grade: {sat, temp, lift, gain, gamma} すべて省略可
+function gradeHex(h, gr) {
+  let [L, A, B] = hexToOklab(h);
+  const sat = gr.sat === undefined ? 1 : gr.sat;
+  A *= sat; B *= sat;
+  if (gr.temp) { B += gr.temp; A += gr.temp * 0.35; }   // + で暖色、- で寒色
+  const lift = gr.lift || 0, gain = gr.gain === undefined ? 1 : gr.gain;
+  const gam = gr.gamma === undefined ? 1 : gr.gamma;
+  L = lift + (1 - lift) * L;
+  L = Math.pow(Math.min(1, Math.max(0, L)), gam) * gain;
+  return oklabToHex(Math.min(1, Math.max(0, L)), A, B);
+}
+let GRADE_ON = !/[?&]grade=0/.test(location.search);
+let GRADE_CUR = null;
+function applyGrade(gr) {
+  const key = GRADE_ON ? JSON.stringify(gr || null) : 'off';
+  if (key === GRADE_CUR) return;          // 同じ指定なら作り直さない
+  GRADE_CUR = key;
+  for (let i = 0; i < PAL0.length; i++) {
+    P[i] = (GRADE_ON && gr) ? gradeHex(PAL0[i], gr) : PAL0[i];
+  }
+}
+
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+g.imageSmoothingEnabled = false;
+const TILE = 16, VW = 16, VH = 14;
+document.getElementById('zoom').style.display = 'none';
+
+// ---------------------------------------------------------------------------
+// 決定論的リプレイ: mulberry32。?seed=12345 で固定、無指定なら起動時に採番。
+// 同じ seed・同じ操作列なら、必ず同じ結果になる。
+// ---------------------------------------------------------------------------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+let RNG = null, SEED = 0;
+function seedFromUrl() {
+  const m = /[?&]seed=(\d+)/.exec(location.search);
+  return m ? (parseInt(m[1], 10) >>> 0) : (Math.floor(Math.random() * 4294967295) >>> 0);
+}
+function setSeed(s) { SEED = s >>> 0; RNG = mulberry32(SEED); }
+function rnd() { return RNG(); }
+function dN(n) { return 1 + Math.floor(rnd() * n); }
+function d6() { return dN(6); }
+function d10() { return Math.floor(rnd() * 10); }
+function d100() { const t = d10(), o = d10(); let v = t * 10 + o; if (v === 0) v = 100; return { v, t, o }; }
+function modOf(v) { return v - 8; }
+
+// ---------------------------------------------------------------------------
+// 構造化条件の評価（式言語ではない）
+//   {has: clue} {flag: name} {mythos_gte: n} {clues_gte: n} {time_lte: n}
+//   {not: cond} {all: [cond...]} {any: [cond...]}
+// ---------------------------------------------------------------------------
+function evalWhen(c, ctx) {
+  if (c === undefined || c === null) return true;
+  if (c.all) return c.all.every(x => evalWhen(x, ctx));
+  if (c.any) return c.any.some(x => evalWhen(x, ctx));
+  if (c.not !== undefined) return !evalWhen(c.not, ctx);
+  if (c.has !== undefined) return ctx.clues.has(c.has);
+  if (c.flag !== undefined) return ctx.flags.has(c.flag);
+  if (c.mythos_gte !== undefined) return ctx.mythos >= c.mythos_gte;
+  if (c.clues_gte !== undefined) return ctx.clues.size >= c.clues_gte;
+  if (c.time_lte !== undefined) return ctx.time <= c.time_lte;
+  if (c.battle_first !== undefined) return !!ctx.battleFirst === !!c.battle_first;
+  // 修正値・持ち物はキー完全一致で見る（スコープ合成はしない）。
+  // 条件で "hit" と書いたら "hit@priest" は数えない、という予測可能さを優先する。
+  if (c.var_gte !== undefined)
+    return Object.entries(c.var_gte).every(([k, v]) => ((ctx.vars || {})[k] || 0) >= v);
+  if (c.item_gte !== undefined)
+    return Object.entries(c.item_gte).every(([k, v]) => ((ctx.items || {})[k] || 0) >= v);
+  return false;
+}
+
+// ============================== 状態 ========================================
+const R = SCENARIO.rules, SANR = R.san;
+const S = {
+  scene: 'title', tick: 0,
+  player: { x: 0, y: 0, fx: 0, fy: 0, tx: 0, ty: 0, dir: 'down', moving: false },
+  cam: { x: 0, y: 0 }, map: null, mapKey: null,
+  hp: 0, hpMax: 0, san: 0, sanStart: 0, mythos: 0,
+  sanLostTotal: 0, indefinite: false, shaken: 0, pendingTemp: false,
+  clues: new Set(), flags: new Set(), used: new Set(),
+  vars: {}, items: {}, cleared: new Set(), battleFirst: false,
+  time: 0, timeMax: 0,
+};
+// SAN上限。coc モードは神話技能で下がり、bar モードは固定。
+function sanMode() { return SANR.mode || 'coc'; }
+function sanMax() {
+  if (sanMode() === 'bar') return SANR.max || SANR.start;
+  return SANR.cap_base - S.mythos;
+}
+function clueTotal() {
+  return Object.values(SCENARIO.spots)
+    .reduce((n, sp) => n + (sp.states || []).filter(st => st.gives).length, 0);
+}
+function resetParty() {
+  S.hp = S.hpMax = SCENARIO.character.hp;
+  S.san = S.sanStart = SANR.start;
+  S.mythos = 0; S.sanLostTotal = 0; S.indefinite = false; S.shaken = 0; S.pendingTemp = false;
+  S.clues = new Set(); S.flags = new Set(); S.used = new Set();
+  S.vars = {}; S.items = {}; S.pendingTemp = false; S.cleared = new Set();
+  S.time = S.timeMax = R.time.budget;
+}
+const WALK = new Set(SCENARIO.tiles.walkable);
+const PASS = new Set(SCENARIO.tiles.passable_extra || []);
+let MAPS;
+function initMaps() {
+  MAPS = {};
+  for (const [k, d] of Object.entries(SCENARIO.maps)) {
+    MAPS[k] = { key: k, m: d.rows.map(r => r.split('')), W: d.rows[0].length, H: d.rows.length, def: d };
+  }
+}
+function loadMap(key, x, y, dir) {
+  S.mapKey = key; S.map = MAPS[key];
+  // シーン別グレーディング。マップ固有 > シナリオ既定 の順で解決する
+  applyGrade(S.map.def.grade || (SCENARIO.rules || {}).grade || null);
+  const st = S.map.def.start, p = S.player;
+  p.x = p.tx = (x !== undefined ? x : st.x);
+  p.y = p.ty = (y !== undefined ? y : st.y);
+  p.fx = p.x * TILE; p.fy = p.y * TILE;
+  p.dir = dir || st.dir; p.moving = false;
+  centerCam();
+}
+function tileAt(x, y) { const m = S.map.m; if (y < 0 || x < 0 || y >= S.map.H || x >= S.map.W) return '#'; return m[y][x]; }
+function blocked(x, y) { const t = tileAt(x, y); return !(WALK.has(t) || PASS.has(t)); }
+function centerCam() {
+  const p = S.player, mw = S.map.W * TILE, mh = S.map.H * TILE;
+  S.cam.x = mw <= 256 ? -(256 - mw) / 2 : Math.max(0, Math.min(mw - 256, p.fx + 8 - 128));
+  S.cam.y = mh <= 224 ? -(224 - mh) / 2 : Math.max(0, Math.min(mh - 224, p.fy + 8 - 112));
+}
+
+// ============================== 描画 ========================================
+function px(x, y, w, h, c) { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); }
+const ART = SCENARIO.tiles.art || {};
+const BASE = {
+  wall: (x, y) => wall(x, y),
+  water: (x, y, tk) => sea(x, y, tk),
+  pier: (x, y) => pier(x, y),
+  stone: (x, y) => cobble(x, y),
+  turf: (x, y) => turf(x, y),
+  tree: (x, y) => turf(x, y),
+  rock: (x, y) => turf(x, y),
+  cavefloor: (x, y) => cfloor(x, y),
+  tide: (x, y, tk) => tideWater(x, y, tk),
+};
+function drawTile(t, x, y, tk) {
+  const kind = ART[t];
+  if (kind === 'wall') { wall(x, y); return; }
+  if (kind === 'water') { sea(x, y, tk); return; }
+  if (kind === 'tide') { tideWater(x, y, tk); return; }
+  (BASE[kind] || floor)(x, y, tk);
+  if (kind === 'shelf') shelf(x, y);
+  else if (kind === 'stair') stair(x, y);
+  else if (kind === 'tree') pine(x, y);
+  else if (kind === 'rock') boulder(x, y);
+  else if (kind === 'encounter') encMark(x, y, tk);
+  else if (SCENARIO.spots[t]) spotMark(x, y, t, tk);
+}
+function wall(x, y) {
+  px(x, y, 16, 16, P[4]);
+  g.fillStyle = P[7]; g.fillRect(x + 1, y + 1, 6, 6); g.fillRect(x + 9, y + 8, 6, 6);
+  g.fillStyle = P[2]; g.fillRect(x, y + 7, 16, 1);
+}
+function floor(x, y) {
+  px(x, y, 16, 16, P[7]);
+  g.fillStyle = P[12]; g.fillRect(x, y + 4, 16, 3); g.fillRect(x, y + 11, 16, 2);
+  g.fillStyle = P[7]; g.fillRect(x + 7, y, 1, 16);
+}
+function shelf(x, y) {
+  px(x, y + 1, 16, 15, P[4]);
+  g.fillStyle = P[2]; g.fillRect(x, y + 6, 16, 2); g.fillRect(x, y + 12, 16, 2);
+  const cols = [P[9], P[10], P[15], P[15], P[12]];
+  for (let i = 0; i < 7; i++) { g.fillStyle = cols[(x + y + i) % 5]; g.fillRect(x + 1 + i * 2, y + 2, 2, 4); }
+  for (let i = 0; i < 7; i++) { g.fillStyle = cols[(x + y + i + 2) % 5]; g.fillRect(x + 1 + i * 2, y + 8, 2, 4); }
+}
+function sea(x, y, tk) {
+  px(x, y, 16, 16, P[5]);
+  g.fillStyle = P[10]; const o = (tk >> 4) % 2 ? 0 : 6;
+  g.fillRect(x + o, y + 4, 6, 1); g.fillRect(x + 9 - o, y + 10, 5, 1);
+  g.fillStyle = P[19]; g.fillRect(x + 3 + o, y + 13, 4, 1);
+}
+function pier(x, y) {
+  px(x, y, 16, 16, P[7]);
+  g.fillStyle = P[12]; for (let i = 0; i < 16; i += 5) g.fillRect(x, y + i, 16, 3);
+  g.fillStyle = P[4]; g.fillRect(x + 7, y, 1, 16);
+}
+function cobble(x, y) {
+  px(x, y, 16, 16, P[18]);
+  g.fillStyle = P[18]; g.fillRect(x + 1, y + 1, 6, 6); g.fillRect(x + 9, y + 4, 6, 5);
+  g.fillStyle = P[12]; g.fillRect(x + 2, y + 9, 5, 5); g.fillRect(x + 10, y + 11, 5, 4);
+}
+function turf(x, y) {
+  px(x, y, 16, 16, P[11]);
+  g.fillStyle = P[17]; g.fillRect(x + 3, y + 5, 2, 1); g.fillRect(x + 11, y + 2, 2, 1);
+  g.fillStyle = P[11]; g.fillRect(x + 7, y + 11, 3, 1);
+}
+function pine(x, y) {
+  px(x + 7, y + 10, 3, 6, P[4]);
+  g.fillStyle = P[6]; g.fillRect(x + 3, y + 6, 11, 5); g.fillRect(x + 4, y + 3, 9, 4); g.fillRect(x + 6, y + 1, 5, 3);
+  g.fillStyle = P[11]; g.fillRect(x + 5, y + 4, 3, 1); g.fillRect(x + 8, y + 7, 3, 1);
+}
+function boulder(x, y) {
+  g.fillStyle = P[18]; g.fillRect(x + 2, y + 5, 12, 10);
+  g.fillStyle = P[23]; g.fillRect(x + 4, y + 3, 8, 5);
+  g.fillStyle = P[12]; g.fillRect(x + 3, y + 12, 11, 3);
+}
+function cfloor(x, y) {
+  px(x, y, 16, 16, P[8]);
+  g.fillStyle = P[8]; g.fillRect(x + 2, y + 3, 5, 3); g.fillRect(x + 9, y + 9, 5, 3);
+  g.fillStyle = P[5]; g.fillRect(x + 10, y + 2, 4, 3);
+}
+function tideWater(x, y, tk) {
+  px(x, y, 16, 16, P[1]);
+  g.fillStyle = P[5]; const o = (tk >> 4) % 2 ? 0 : 5;
+  g.fillRect(x + o, y + 6, 7, 1); g.fillRect(x + 8 - o, y + 12, 6, 1);
+  g.fillStyle = P[11]; g.fillRect(x + 4 + o, y + 3, 3, 1);
+}
+function encMark(x, y, tk) {
+  g.fillStyle = P[1]; g.fillRect(x + 2, y + 2, 12, 13);
+  g.fillStyle = P[3]; g.fillRect(x + 4, y + 4, 8, 10);
+  const on = (tk >> 4) % 2;
+  g.fillStyle = on ? P[21] : P[9];
+  g.fillRect(x + 5, y + 6, 2, 2); g.fillRect(x + 9, y + 6, 2, 2);
+}
+function stair(x, y) {
+  px(x, y, 16, 16, P[2]);
+  g.fillStyle = P[7]; g.fillRect(x + 2, y + 11, 12, 3); g.fillRect(x + 4, y + 7, 8, 3); g.fillRect(x + 6, y + 3, 4, 3);
+}
+function spotMark(x, y, t, tk) {
+  const sp = SCENARIO.spots[t], icon = sp.icon || 'book', done = S.used.has(t);
+  if (icon === 'dark') { g.fillStyle = P[0]; g.fillRect(x + 2, y + 2, 12, 12); g.fillStyle = (tk >> 4) % 2 ? P[10] : P[5]; g.fillRect(x + 5, y + 5, 6, 6); return; }
+  if (icon === 'altar') { g.fillStyle = P[18]; g.fillRect(x + 2, y + 5, 12, 9); g.fillStyle = P[10]; g.fillRect(x + 4, y + 6, 8, 3); return; }
+  if (icon === 'carving') { g.fillStyle = P[18]; g.fillRect(x + 1, y + 1, 14, 14); g.fillStyle = P[7]; for (let i = 0; i < 4; i++) g.fillRect(x + 3, y + 3 + i * 3, 10, 1); return; }
+  if (icon === 'tower') {
+    g.fillStyle = P[28]; g.fillRect(x + 5, y + 3, 6, 13);
+    g.fillStyle = P[14]; g.fillRect(x + 5, y + 7, 6, 3); g.fillRect(x + 5, y + 13, 6, 3);
+    g.fillStyle = P[8]; g.fillRect(x + 4, y + 1, 8, 3);
+    g.fillStyle = (tk >> 4) % 2 ? P[29] : P[20]; g.fillRect(x + 6, y + 1, 4, 2); return;
+  }
+  if (icon === 'signpost') {
+    g.fillStyle = P[4]; g.fillRect(x + 7, y + 5, 2, 11);
+    g.fillStyle = P[23]; g.fillRect(x + 2, y + 4, 12, 4);
+    g.fillStyle = P[4]; g.fillRect(x + 4, y + 6, 7, 1); return;
+  }
+  if (icon === 'door') { g.fillStyle = P[4]; g.fillRect(x + 1, y, 14, 16); g.fillStyle = P[26]; g.fillRect(x + 11, y + 8, 2, 2); return; }
+  if (icon === 'locked') { g.fillStyle = P[4]; g.fillRect(x, y + 1, 16, 15); g.fillStyle = P[25]; g.globalAlpha = .5; g.fillRect(x + 2, y + 3, 12, 10); g.globalAlpha = 1; g.fillStyle = P[26]; g.fillRect(x + 7, y + 8, 2, 2); return; }
+  g.fillStyle = done ? P[12] : P[20]; g.fillRect(x + 3, y + 6, 10, 7);
+  g.fillStyle = done ? P[7] : P[27]; g.fillRect(x + 4, y + 4, 8, 4);
+  if (!done && (tk >> 4) % 2) { g.fillStyle = P[30]; g.fillRect(x + 7, y + 2, 2, 2); }
+}
+const PAL = { coat: P[8], coatd: P[5], hair: P[4], skin: P[27], boot: P[2] };
+function drawHero(x, y, dir, step) {
+  const oy = y + (step ? 1 : 0);
+  px(x + 4, oy + 1, 8, 4, PAL.hair); px(x + 5, oy + 4, 6, 3, PAL.skin);
+  if (dir !== 'up') { px(x + 6, oy + 5, 1, 1, '#221'); px(x + 9, oy + 5, 1, 1, '#221'); }
+  px(x + 4, oy + 7, 8, 6, PAL.coat); px(x + 4, oy + 10, 8, 3, PAL.coatd);
+  px(x + 3, oy + 8, 1, 4, PAL.coatd); px(x + 12, oy + 8, 1, 4, PAL.coatd);
+  const s = step ? 1 : -1;
+  px(x + 5, oy + 13, 2, 3 - (s > 0 ? 1 : 0), PAL.boot);
+  px(x + 9, oy + 13, 2, 3 - (s < 0 ? 1 : 0), PAL.boot);
+}
+function drawFog(tk) {
+  g.globalAlpha = 0.16; px(0, 0, 256, 224, P[28]); g.globalAlpha = 1;
+  g.globalAlpha = 0.12; g.fillStyle = P[31];
+  for (let i = 0; i < 4; i++) {
+    const yy = 30 + i * 52, off = ((tk * (0.25 + i * 0.08)) % 320) - 40;
+    g.fillRect(off, yy, 180, 12); g.fillRect(off - 200, yy + 18, 140, 8);
+  }
+  g.globalAlpha = 1;
+}
+function lampLight() {
+  const r = S.map.def.light;
+  if (!r) return;                       // light: 0 / 省略 なら暗転しない
+  const p = S.player, cx = Math.round(p.fx) - S.cam.x + 8, cy = Math.round(p.fy) - S.cam.y + 8;
+  const gr = g.createRadialGradient(cx, cy, r * 0.35, cx, cy, r);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,6,0.82)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+}
+function draw() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 224);
+  if (S.scene === 'battle') { drawBattle(); return; }
+  if (S.scene === 'title' || !S.map) return;
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    drawTile(S.map.m[ty][tx], tx * TILE - cx, ty * TILE - cy, S.tick);
+  }
+  const p = S.player;
+  drawHero(Math.round(p.fx) - cx, Math.round(p.fy) - cy, p.dir, p.moving ? ((S.tick >> 3) % 2) : 0);
+  lampLight();
+  if (S.map.def.fog) drawFog(S.tick);
+}
+// 敵の姿。enemies[].art で切り替える。アセットは持たずプロシージャル描画。
+function drawFoeArt(kind, cx, base, s2) {
+  const w = (a, b, c, d, col) => px(cx + a * s2, base + b * s2, c * s2, d * s2, col);
+  if (kind === 'cultist') {
+    w(-4, -14, 8, 4, P[5]); w(-3, -15, 6, 2, P[3]);
+    w(-2, -13, 4, 2, P[27]); w(-1.6, -12.4, 1, 1, '#221'); w(0.6, -12.4, 1, 1, '#221');
+    w(-5, -10, 10, 10, P[8]); w(-5, -3, 10, 3, P[3]);
+    w(-6, -8, 2, 5, P[5]); w(4, -8, 2, 5, P[5]);
+  } else if (kind === 'deep') {
+    w(-4, -16, 8, 6, P[16]);
+    w(-5, -14, 2, 3, P[11]); w(3, -14, 2, 3, P[11]);
+    w(-3, -14, 2.4, 2.4, P[30]); w(0.6, -14, 2.4, 2.4, P[30]);
+    w(-2.4, -13.4, 1.2, 1.2, '#101'); w(1.2, -13.4, 1.2, 1.2, '#101');
+    w(-2, -10.5, 4, 1.5, P[6]);
+    w(-5, -10, 10, 8, P[22]); w(-5, -4, 10, 2, P[11]);
+    w(-7, -9, 2, 6, P[16]); w(5, -9, 2, 6, P[16]);
+  } else if (kind === 'priest') {
+    w(-5, -22, 10, 5, P[3]); w(-4, -23, 8, 2, P[1]);
+    w(-3, -20, 6, 3, P[24]); w(-2.2, -19.2, 1.4, 1.4, P[29]); w(0.8, -19.2, 1.4, 1.4, P[29]);
+    for (let i = 0; i < 4; i++) w(-3 + i * 1.8, -17, 1.2, 3 + (i % 2), P[17]);
+    w(-7, -15, 14, 15, P[3]); w(-7, -5, 14, 5, P[1]);
+    w(-9, -13, 2, 9, P[3]); w(7, -13, 2, 9, P[3]);
+    g.globalAlpha = .35; w(-9, -24, 18, 24, P[13]); g.globalAlpha = 1;
+  } else {  // dark: 形の定まらないもの
+    w(-8, -26, 16, 22, P[1]);
+    g.globalAlpha = .45; w(-11, -30, 22, 30, P[5]); g.globalAlpha = 1;
+    w(-5, -22, 3, 3, P[31]); w(2, -22, 3, 3, P[31]);
+    w(-4.2, -21.2, 1.4, 1.4, P[0]); w(2.8, -21.2, 1.4, 1.4, P[0]);
+    for (let i = 0; i < 5; i++) w(-7 + i * 3, -6, 2, 6 + (i % 3) * 2, P[3]);
+    g.globalAlpha = .3; w(-13, -34, 26, 36, P[10]); g.globalAlpha = 1;
+  }
+}
+function drawBattle() {
+  const gr = g.createLinearGradient(0, 0, 0, 224);
+  gr.addColorStop(0, P[0]); gr.addColorStop(1, P[1]);
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+  if (!B) return;
+  const n = B.foes.length;
+  B.foes.forEach((f, i) => {
+    if (!f.alive) return;
+    const cx = 128 - (n * 56) / 2 + i * 56 + 28;
+    drawFoeArt(f.art || 'dark', cx, 140, n > 1 ? 1.8 : 2.6);
+  });
+}
+
+// ============================== 会話 ========================================
+let dlgQ = null;
+function dialogue(name, text, choices) {
+  S.scene = 'dialogue'; dlgQ = { name, text, choices, typed: 0, done: false, sel: 0 };
+  const el = document.getElementById('dlg'); el.style.display = 'block';
+  const dn = document.getElementById('dName');
+  dn.textContent = name || ''; dn.style.display = name ? 'block' : 'none';
+  document.getElementById('dText').textContent = '';
+  document.getElementById('choices').style.display = 'none';
+}
+function typeDialogue() {
+  if (!dlgQ || dlgQ.done) return;
+  if (dlgQ.typed < dlgQ.text.length) {
+    dlgQ.typed += 1;
+    document.getElementById('dText').textContent = dlgQ.text.slice(0, dlgQ.typed);
+    if (dlgQ.typed >= dlgQ.text.length) { dlgQ.done = true; showChoices(); }
+  }
+}
+function showChoices() {
+  if (!dlgQ || !dlgQ.choices) return;
+  const el = document.getElementById('choices'); el.innerHTML = ''; dlgQ.sel = 0;
+  dlgQ.choices.forEach((c, i) => {
+    const d = document.createElement('div'); d.className = 'opt' + (i === 0 ? ' on' : '');
+    d.textContent = c.label;
+    d.onclick = () => { dlgQ.sel = i; renderChoices(); chooseDialogue(); };
+    el.appendChild(d);
+  });
+  el.style.display = 'block';
+}
+function renderChoices() {
+  const el = document.getElementById('choices');
+  [...el.children].forEach((c, i) => c.className = 'opt' + (i === dlgQ.sel ? ' on' : ''));
+}
+function advanceDialogue() {
+  if (!dlgQ) return;
+  if (!dlgQ.done) { dlgQ.typed = dlgQ.text.length; document.getElementById('dText').textContent = dlgQ.text; dlgQ.done = true; showChoices(); return; }
+  if (dlgQ.choices) { chooseDialogue(); return; }
+  closeDialogue();
+}
+function chooseDialogue() { const c = dlgQ.choices[dlgQ.sel]; closeDialogue(); c.go && c.go(); }
+function closeDialogue() {
+  document.getElementById('dlg').style.display = 'none';
+  document.getElementById('choices').style.display = 'none';
+  dlgQ = null; if (S.scene === 'dialogue') S.scene = 'map';
+}
+
+// ============================== ダイス ======================================
+let ROLL = null;
+function showPips(el, n) {
+  el.innerHTML = '';
+  const pos = { 1: [[50, 50]], 2: [[25, 25], [75, 75]], 3: [[25, 25], [50, 50], [75, 75]], 4: [[25, 25], [75, 25], [25, 75], [75, 75]], 5: [[25, 25], [75, 25], [50, 50], [25, 75], [75, 75]], 6: [[25, 22], [75, 22], [25, 50], [75, 50], [25, 78], [75, 78]] }[n];
+  pos.forEach(([x, y]) => { const p = document.createElement('div'); p.className = 'p'; p.style.left = (x - 9) + '%'; p.style.top = (y - 9) + '%'; el.appendChild(p); });
+}
+function showNum(el, n, label) {
+  el.innerHTML = '';
+  const d = document.createElement('div'); d.className = 'n'; d.textContent = n; el.appendChild(d);
+  if (label) { const l = document.createElement('div'); l.className = 'lbl'; l.textContent = label; el.appendChild(l); }
+}
+function renderDice(v) {
+  document.getElementById('dice').style.display = 'flex';
+  const e1 = document.getElementById('d1'), e2 = document.getElementById('d2');
+  if (v.kind === 'd100') { showNum(e1, v.t * 10, '10の位'); showNum(e2, v.o, '1の位'); }
+  else { showPips(e1, v.dc[0]); showPips(e2, v.dc[1]); }
+}
+function hideDice() {
+  const w = document.getElementById('dice'); w.style.display = 'none'; w.classList.remove('shake');
+  document.getElementById('d1').classList.remove('roll'); document.getElementById('d2').classList.remove('roll');
+}
+function animateDice(final, onDone) {
+  const w = document.getElementById('dice'); w.style.display = 'flex'; w.classList.add('shake');
+  document.getElementById('d1').classList.add('roll'); document.getElementById('d2').classList.add('roll');
+  ROLL = { t: 0, dur: 24, settle: 16, final, onDone };
+  renderDice(final);
+}
+function tickRoll() {
+  if (!ROLL) return;
+  ROLL.t++;
+  if (ROLL.t === ROLL.dur) {
+    renderDice(ROLL.final);
+    document.getElementById('dice').classList.remove('shake');
+    document.getElementById('d1').classList.remove('roll'); document.getElementById('d2').classList.remove('roll');
+  } else if (ROLL.t >= ROLL.dur + ROLL.settle) { const cb = ROLL.onDone; ROLL = null; cb && cb(); }
+}
+function roll2d6(mod, target) {
+  const dc = [d6(), d6()], sum = dc[0] + dc[1];
+  const crit = sum === R.crit, fumble = sum === R.fumble, total = sum + mod;
+  return { kind: 'd6', dc, sum, crit, fumble, total, success: crit || (!fumble && total >= target), mod, target };
+}
+
+// ============================== SAN =========================================
+// ---------------------------------------------------------------------------
+// 正気度チェック（段5でモード分岐）
+//
+//   mode: coc … 1d100 ロールアンダー。現在SAN以下で成功。
+//               loss[1] は「ダイスの面数」で、失敗すると 1dN を失う（CoC の 1/1D6）。
+//               上限が神話技能で下がるため、ロールアンダーでなければ意味を持たない。
+//   mode: bar … 2D6 + 能力値修正 vs spec.target。
+//               loss[1] は「固定値」。上限は固定で、神話技能の概念を使わない。
+//
+//   loss[1] の解釈がモードで変わるので、明示したいときは loss_kind: dice|flat を書く。
+// ---------------------------------------------------------------------------
+function sanLossAmount(spec, ok) {
+  if (ok) return spec.loss[0] || 0;
+  const raw = spec.loss[1] || 0;
+  if (raw <= 0) return 0;
+  const kind = spec.loss_kind || (sanMode() === 'bar' ? 'flat' : 'dice');
+  return kind === 'flat' ? raw : dN(raw);
+}
+function sanCheck(spec, headline, body, after) {
+  const before = S.san;
+  const pen = S.shaken ? (SANR.shaken_penalty || 0) : 0;
+  let ok, roll, line;
+  if (sanMode() === 'bar') {
+    const st = SCENARIO.character.attributes[(SANR.check || {}).stat || 'wil'];
+    const mod = modOf(st === undefined ? 8 : st) - pen;
+    const r = roll2d6(mod, spec.target);
+    ok = r.success; roll = r;
+    const sign = mod >= 0 ? '+' : '';
+    line = `2D6${sign}${mod} = ${r.sum}${sign}${mod} = ${r.total}（目標${spec.target}）→ ${ok ? '成功' : '失敗'}`;
+  } else {
+    const eff = Math.max(1, before - pen);
+    const r = d100();
+    ok = r.v <= eff; roll = { kind: 'd100', t: r.t, o: r.o };
+    const note = pen ? `（震え -${pen} → 目標${eff}）` : '';
+    line = `1d100 = ${r.v} ／ 目標 SAN ${before}${note} → ${ok ? '成功' : '失敗'}`;
+  }
+  const lost = sanLossAmount(spec, ok);
+  animateDice(roll, () => {
+    S.shaken = 0;
+    applySanLoss(lost);
+    const tail = lost ? ` 正気度が ${lost} 減った。（SAN ${S.san}/${sanMax()}）` : ' 正気度は削られなかった。';
+    const nxt = S.san <= 0
+      ? [{ label: '……', go: () => { hideDice(); applyResolution(SANR.on_zero); } }]
+      : [{ label: '続ける', go: () => { hideDice(); afterSan(after); } }];
+    dialogue(headline, `${body} ${line}。${tail}`, nxt);
+  });
+}
+function applySanLoss(n) {
+  if (!n) return;
+  S.san = Math.max(0, S.san - n);
+  S.sanLostTotal += n;
+  // どちらもシナリオが宣言したときだけ働く（bar モードは通常使わない）
+  if (SANR.temp_threshold && n >= SANR.temp_threshold) S.pendingTemp = true;
+  if (SANR.indefinite_ratio && !S.indefinite
+    && S.sanLostTotal >= Math.floor(S.sanStart / SANR.indefinite_ratio)) S.indefinite = true;
+}
+function afterSan(after) {
+  if (S.pendingTemp) {
+    S.pendingTemp = false;
+    const list = SCENARIO.temp_madness || [];
+    const m = list[Math.floor(rnd() * list.length)];
+    const e = m.effect || {};
+    if (e.time) S.time = Math.max(0, S.time + e.time);
+    if (e.shaken) S.shaken = e.shaken;
+    if (e.flag) S.flags.add(e.flag);
+    updateHud();
+    dialogue('一時的狂気：' + m.name, m.text, [{ label: '続ける', go: () => { after && after(); } }]);
+    return;
+  }
+  after && after();
+}
+function gainMythos(n) {
+  if (!n) return;
+  S.mythos += n;
+  if (S.san > sanMax()) S.san = sanMax();
+}
+
+// ---------------------------------------------------------------------------
+// 修正値（vars）と持ち物（items）— 段2
+//
+// vars のキーは "base" または "base@scope"。base は scenario.vars に、
+// scope は scenario.scopes に宣言されている必要がある（ビルド時に検証）。
+// 参照時は base とその時点で有効な scope の合計を取る:
+//   varGet('hit', ['priest'])  →  vars['hit'] + vars['hit@priest']
+// これで「全命中+1」と「祭司への命中+2」を同じ仕組みで表現できる。
+// ---------------------------------------------------------------------------
+function varGet(base, scopes) {
+  let v = S.vars[base] || 0;
+  for (const sc of (scopes || [])) v += S.vars[base + '@' + sc] || 0;
+  return v;
+}
+function varSum(keys, scopes) {
+  return (keys || []).reduce((n, k) => n + varGet(k, scopes), 0);
+}
+function addVars(o) { for (const [k, v] of Object.entries(o || {})) S.vars[k] = (S.vars[k] || 0) + v; }
+function addItems(o) { for (const [k, v] of Object.entries(o || {})) S.items[k] = (S.items[k] || 0) + v; }
+function itemCount(id) { return S.items[id] || 0; }
+function useItem(id) { if (itemCount(id) <= 0) return false; S.items[id] -= 1; return true; }
+
+// スポットの状態と判定の分岐で共通に使う副作用の適用
+function applyEffects(o) {
+  if (!o) return null;
+  if (o.unlocks) S.flags.add(o.unlocks);
+  if (o.mythos) gainMythos(o.mythos);
+  if (o.vars) addVars(o.vars);
+  if (o.items) addItems(o.items);
+  if (o.gives) { S.clues.add(o.gives); return o.gives; }
+  return null;
+}
+// 獲得したものを本文の末尾に示す（手がかりの可視化と同じ方針）
+function gainNote(o) {
+  const parts = [];
+  const c = o.gives && (SCENARIO.clues || {})[o.gives];
+  if (c) parts.push(`${c.name}を得た — ${c.note}`);
+  for (const [k, v] of Object.entries(o.items || {})) {
+    const it = (SCENARIO.items || {})[k];
+    parts.push(`${it ? it.name : k} ×${v}`);
+  }
+  for (const [k, v] of Object.entries(o.vars || {})) {
+    const base = k.split('@')[0], sc = k.split('@')[1];
+    const dv = (SCENARIO.vars || {})[base];
+    parts.push(`${dv ? dv.name : base}${sc ? `（対${sc}）` : ''} ${v >= 0 ? '+' : ''}${v}`);
+  }
+  return parts.length ? `　【${parts.join(' ／ ')}】` : '';
+}
+
+// ============================== 探索 ========================================
+function pickState(sp) {
+  const states = sp.states || [];
+  for (const st of states) { if (evalWhen(st.when, S)) return st; }
+  return states[states.length - 1];
+}
+function investigate(t) {
+  const sp = SCENARIO.spots[t]; if (!sp) return;
+  if (sp.node) { enterNode(sp.node); return; }
+  const st = pickState(sp);
+  if (st.once && S.used.has(t)) {
+    const alt = sp.states[sp.states.length - 1];
+    dialogue(sp.name, alt.text || '……ここで得るものは、もうない。'); return;
+  }
+  // 予算を使い切っていたら、使い切りスポットは調べられない
+  if (st.once && S.time <= 0) {
+    dialogue(sp.name, (R.time || {}).exhausted_text || '（もう時間がない。）'); return;
+  }
+  let applied = false;
+  if (st.once) {
+    S.used.add(t);
+    applyEffects(st);
+    applied = true;
+    S.time = Math.max(0, S.time - 1);
+  }
+  let body = st.text;
+  if (S.flags.has('hallu') && st.once) body += (SCENARIO.hallucination_suffix || '');
+  // 可視化: 何を得て、それが何の役に立つのかをその場で示す
+  if (applied) body += gainNote(st);
+  updateHud();
+  if (st.san) { sanCheck(st.san, sp.name, body, null); return; }
+  dialogue(sp.name, body);
+}
+function updateHud() {
+  const parts = [`${S.time}`, `SAN ${S.san}/${sanMax()}`];
+  if (sanMode() === 'coc') parts.push(`神話 ${S.mythos}`);
+  const ct = clueTotal();
+  if (ct) parts.push(`手がかり ${S.clues.size}/${ct}`);
+  document.getElementById('prepN').textContent = parts.join(' ／ ');
+}
+// 手がかり一覧（X / B）
+function toggleClues() {
+  const el = document.getElementById('cluepanel');
+  if (el.style.display === 'block') { el.style.display = 'none'; return; }
+  const list = document.getElementById('clueList'); list.innerHTML = '';
+  document.getElementById('clueN').textContent = `${S.clues.size}/${clueTotal()}`;
+  if (!S.clues.size) list.innerHTML = '<div style="opacity:.6">まだ何も掴んでいない。</div>';
+  for (const id of S.clues) {
+    const c = (SCENARIO.clues || {})[id] || { name: id, note: '' };
+    const d = document.createElement('div');
+    d.style.marginBottom = '.55em';
+    d.innerHTML = `<span style="color:var(--sel)">◆ ${c.name}</span><br><span style="opacity:.8">${c.note}</span>`;
+    list.appendChild(d);
+  }
+  const held = Object.entries(S.items).filter(([, n]) => n > 0);
+  if (held.length) {
+    const h = document.createElement('div');
+    h.style.marginTop = '.8em';
+    h.innerHTML = '<span style="color:var(--sel)">■ 持ち物</span><br>' + held.map(([k, n]) => {
+      const it = (SCENARIO.items || {})[k] || { name: k, desc: '' };
+      return `${it.name} ×${n}<span style="opacity:.7"> — ${it.desc || ''}</span>`;
+    }).join('<br>');
+    list.appendChild(h);
+  }
+  const mods = Object.entries(S.vars).filter(([, n]) => n !== 0);
+  if (mods.length) {
+    const h = document.createElement('div');
+    h.style.marginTop = '.8em';
+    h.innerHTML = '<span style="color:var(--sel)">■ 修正</span><br>' + mods.map(([k, n]) => {
+      const base = k.split('@')[0], sc = k.split('@')[1];
+      const dv = (SCENARIO.vars || {})[base] || { name: base };
+      return `${dv.name}${sc ? `（対${sc}）` : ''} ${n >= 0 ? '+' : ''}${n}`;
+    }).join('<br>');
+    list.appendChild(h);
+  }
+  el.style.display = 'block';
+}
+
+// テスト用の観測子。ゲーム挙動には影響しない。
+function varsSnapshot() { return JSON.parse(JSON.stringify(S.vars)); }
+function itemsSnapshot() { return JSON.parse(JSON.stringify(S.items)); }
+function paletteSnapshot() { return { base: PAL0.slice(), cur: P.slice(), on: GRADE_ON }; }
+function nodeIds() { return Object.keys(SCENARIO.nodes || {}); }
+function cluePanelOpen() { return document.getElementById('cluepanel').style.display === 'block'; }
+function cluePanelCount() { return document.getElementById('clueList').childElementCount; }
+function cluePanelText() { return document.getElementById('clueList').textContent; }
+
+// ============================== 移動 ========================================
+const DIRV = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+function tryMove(dir) {
+  const p = S.player; if (p.moving) return; p.dir = dir;
+  const [dx, dy] = DIRV[dir], nx = p.x + dx, ny = p.y + dy;
+  if (blocked(nx, ny)) return;
+  p.tx = nx; p.ty = ny; p.moving = true;
+}
+function updateMove() {
+  const p = S.player; if (!p.moving) return;
+  const gx = p.tx * TILE, gy = p.ty * TILE, spd = 2;
+  p.fx += Math.sign(gx - p.fx) * spd; p.fy += Math.sign(gy - p.fy) * spd;
+  if (Math.abs(gx - p.fx) < spd) p.fx = gx;
+  if (Math.abs(gy - p.fy) < spd) p.fy = gy;
+  centerCam();
+  if (p.fx === gx && p.fy === gy) { p.x = p.tx; p.y = p.ty; p.moving = false; onStep(); }
+}
+function onStep() {
+  const p = S.player;
+  for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    const hit = encounterAt(p.x + dx, p.y + dy);
+    if (hit) { triggerEncounter(hit); return; }
+  }
+  const warps = S.map.def.warps || {};
+  const w = warps[p.x + ',' + p.y];
+  if (!w) return;
+  if (w.requires && !evalWhen(w.requires, S)) { dialogue(w.denied_name || '', w.denied || '通れない。'); return; }
+  loadMap(w.to, w.x, w.y, w.dir);
+  const d = S.map.def;
+  dialogue(d.caption || '', d.enter_text || '');
+}
+// ---------------------------------------------------------------------------
+// マップ遭遇（段4）
+//
+//   maps[].encounters["x,y"] = {name, intro, foes, avoid, gate, cleared_tile}
+//   遭遇タイルは通行不可であり、隣接すると発火する。撃破または回避で
+//   cleared_tile（既定は最初の walkable）に書き換わり、通れるようになる。
+//   スポットと分けたのは、発火条件（隣接）と消滅の挙動が違うため。
+// ---------------------------------------------------------------------------
+function encKeyOf(mapKey, key) { return mapKey + ':' + key; }
+function encounterAt(x, y) {
+  const key = x + ',' + y;
+  const e = (S.map.def.encounters || {})[key];
+  if (!e) return null;
+  if (S.cleared.has(encKeyOf(S.mapKey, key))) return null;
+  return { e, enc: { map: S.mapKey, key } };
+}
+function clearEncounter(enc) {
+  if (!enc) return;
+  S.cleared.add(encKeyOf(enc.map, enc.key));
+  const mp = MAPS[enc.map]; if (!mp) return;
+  const [x, y] = enc.key.split(',').map(Number);
+  const e = (mp.def.encounters || {})[enc.key] || {};
+  mp.m[y][x] = e.cleared_tile || SCENARIO.tiles.walkable[0];
+}
+function triggerEncounter(hit) {
+  const e = hit.e, enc = hit.enc;
+  if (e.gate && !evalWhen(e.gate.when, S)) {
+    dialogue(e.gate.name || e.name || '', e.gate.text || '通れない。');
+    return;
+  }
+  const opts = [{ label: e.fight_label || 'たたかう', go: () => startBattle(e.foes, enc) }];
+  if (e.avoid) {
+    const av = e.avoid;
+    opts.push({
+      label: av.label || 'やり過ごす',
+      go: () => runCheck({
+        ...(av.check || {}),
+        label: e.name || '',
+        // 成功で回避（タイル開放）、失敗はそのまま戦闘に入る
+        on_success: { ...(av.on_success || {}), clear: enc },
+        on_failure: { ...(av.on_failure || {}), battle: e.foes, enc },
+      }),
+    });
+  }
+  dialogue(e.name || '', e.intro || '', opts);
+}
+
+function interact() {
+  const p = S.player, [dx, dy] = DIRV[p.dir], tx = p.x + dx, ty = p.y + dy;
+  const t = tileAt(tx, ty);
+  if (SCENARIO.spots[t]) { investigate(t); return; }
+  if ((ART[t]) === 'shelf') { dialogue('書架', '請求番号順。目当てが分からなければ、ただの壁だ。'); return; }
+}
+
+// ============================== 終盤・戦闘 ==================================
+// ---------------------------------------------------------------------------
+// 汎用ノード
+//   nodes[id] = {name, text, choices[]}
+//   text は文字列、または [{when, text}, ...]（上から評価し最初の一致を採用）
+//   choices[] = {label, when, next|ending|battle|back|check}
+// ---------------------------------------------------------------------------
+function resolveText(t) {
+  if (typeof t === 'string') return t;
+  if (Array.isArray(t)) { for (const e of t) if (evalWhen(e.when, S)) return e.text || ''; }
+  return '';
+}
+function enterNode(id) {
+  const n = (SCENARIO.nodes || {})[id];
+  if (!n) { closeDialogue(); return; }
+  if (n.ending) { endGame(n.ending); return; }
+  const opts = [];
+  for (const c of (n.choices || [])) {
+    if (!evalWhen(c.when, S)) continue;
+    opts.push({ label: c.label, go: () => doChoice(c) });
+  }
+  dialogue(n.name || '', resolveText(n.text), opts.length ? opts : null);
+}
+function doChoice(c) {
+  if (c.check) { runCheck(c.check); return; }
+  if (c.goto || c.san) { outcome(c); return; }
+  if (c.ending) { endGame(c.ending); return; }
+  if (c.battle) { startBattle(Array.isArray(c.battle) ? c.battle : null); return; }
+  if (c.next) { enterNode(c.next); return; }
+  // back: true / 指定なし → マップへ戻る（closeDialogue 済み）
+}
+// 汎用判定ノード。2D6 + 能力値修正 vs 目標値。SANチェック(1d100)とは別系統。
+function runCheck(spec) {
+  const stat = SCENARIO.character.attributes[spec.stat];
+  const mod = modOf(stat === undefined ? 8 : stat) + (spec.mod || 0)
+    + varSum(spec.mod_from, spec.scopes);
+  const label = spec.label || '';
+  if (spec.auto_when && evalWhen(spec.auto_when, S)) {
+    const o = spec.on_success || {};
+    dialogue(label, `${o.text || ''} ${spec.auto_text || '（自動成功）'}`,
+      [{ label: '続ける', go: () => outcome(o) }]);
+    return;
+  }
+  const r = roll2d6(mod, spec.target);
+  animateDice(r, () => {
+    const o = (r.success ? spec.on_success : spec.on_failure) || {};
+    const sign = mod >= 0 ? '+' : '';
+    const extra = r.crit ? ' 会心！' : (r.fumble ? ' ファンブル！' : '');
+    const line = `2D6${sign}${mod} = ${r.sum}${sign}${mod} = ${r.total}（目標${spec.target}）→ ${r.success ? '成功' : '失敗'}${extra}`;
+    dialogue(label, `${o.text || ''} ${line}`,
+      [{ label: '続ける', go: () => { hideDice(); outcome(o); } }]);
+  });
+}
+// 判定結果ノード。副作用を適用してから遷移する。
+function outcome(o) {
+  applyEffects(o);
+  updateHud();
+  // 遷移の前に正気度チェックを挟める（遭遇時の「目撃」など）。
+  // when で一度きりにし、unlocks で既視フラグを立てる。
+  if (o.san && evalWhen(o.san.when, S)) {
+    const sp = o.san;
+    if (sp.unlocks) S.flags.add(sp.unlocks);
+    const rest = Object.assign({}, o); delete rest.san;
+    sanCheck(sp, sp.name || '', sp.text || '', () => outcomeGo(rest));
+    return;
+  }
+  outcomeGo(o);
+}
+function outcomeGo(o) {
+  if (o.clear) clearEncounter(o.clear);
+  if (o.goto) { doGoto(o.goto); return; }
+  if (o.ending) { endGame(o.ending); return; }
+  if (o.battle) { startBattle(Array.isArray(o.battle) ? o.battle : null, o.enc); return; }
+  if (o.next) { enterNode(o.next); return; }
+  closeDialogue();
+}
+// マップ間の移動（ノードの選択肢や判定の結果から）
+function doGoto(gt) {
+  loadMap(gt.map, gt.x, gt.y, gt.dir);
+  S.scene = 'map'; updateHud();
+  const d = S.map.def;
+  if (gt.text || d.enter_text) dialogue(gt.name || d.caption || '', gt.text || d.enter_text);
+}
+let B = null;
+
+// ---------------------------------------------------------------------------
+// 戦闘（段3）
+//
+//   enemies: 図鑑。tags でコマンドの属性補正を受ける
+//   combat.actions[]: コマンド。キーの有無で種別を判別する
+//     hit + damage  → 攻撃      cost/consumes → 使用条件と消費
+//     heal          → 回復      ending        → 離脱
+//   命中・ダメージは構造化式（dice / flat / stat / mod_from）で書く。
+//   式言語を入れないのは when と同じ理由（パーサという失敗点を持ち込まない）。
+// ---------------------------------------------------------------------------
+function mkFoe(id) {
+  const d = (SCENARIO.enemies || {})[id];
+  if (!d) return null;
+  return { ...d, id, tags: d.tags || [], hpMax: d.hp, alive: true };
+}
+function livingFoes() { return B ? B.foes.filter(f => f.alive) : []; }
+function actions() { return (SCENARIO.combat && SCENARIO.combat.actions) || []; }
+function actionUsable(a) {
+  if (a.cost && a.cost.san !== undefined && S.san < a.cost.san) return false;
+  if (a.consumes && itemCount(a.consumes) <= 0) return false;
+  if (a.when && !evalWhen(a.when, S)) return false;
+  return true;
+}
+// 構造化式: {dice:[本数,面],flat:n,stat:'str',mod_from:['dmg']}
+function rollFormula(f, scopes) {
+  if (f === undefined || f === null) return 0;
+  if (typeof f === 'number') return f;
+  let v = f.flat || 0;
+  if (f.dice) { const [n, faces] = f.dice; for (let i = 0; i < n; i++) v += dN(faces); }
+  if (f.stat) {
+    const st = SCENARIO.character.attributes[f.stat];
+    v += modOf(st === undefined ? 8 : st);
+  }
+  v += varSum(f.mod_from, scopes);
+  return v;
+}
+// タグ別補正の合計。vs: {unclean: -1} を敵の tags に照らす。
+function vsMod(a, foe) {
+  let v = 0;
+  for (const [tag, n] of Object.entries(a.vs || {})) if (foe.tags.includes(tag)) v += n;
+  return v;
+}
+
+function startBattle(ids, enc) {
+  const list = (ids && ids.length) ? ids : ((SCENARIO.combat || {}).default_encounter || []);
+  const foes = list.map(mkFoe).filter(Boolean);
+  if (!foes.length) { closeDialogue(); return; }
+  S.scene = 'battle';
+  B = { foes, state: 'menu', sel: 0, tsel: 0, msgQ: [], onMsgEnd: null, pend: null, enc: enc || null };
+  S.battleFirst = true;
+  hideAll();
+  document.getElementById('bStatus').style.display = 'block';
+  document.getElementById('foes').style.display = 'block';
+  renderFoes(); showMenu(); renderStatus();
+}
+function renderFoes() {
+  const c = document.getElementById('foes'); c.innerHTML = '';
+  const n = B.foes.length;
+  B.foes.forEach((f, i) => {
+    const cx = 128 - (n * 56) / 2 + i * 56 + 28;
+    const d = document.createElement('div'); d.className = 'foe'; d.dataset.i = i;
+    d.style.left = (cx / 256 * 100) + '%'; d.style.top = '22%';
+    d.innerHTML = `<div class="fn">${f.name}</div><div class="fbar"><i></i></div><div class="fhp"></div>`;
+    d.onclick = () => { if (B.state === 'target' && f.alive) { B.tsel = i; confirmTarget(); } };
+    c.appendChild(d);
+  });
+  updateFoes();
+}
+function updateFoes() {
+  const c = document.getElementById('foes'); if (!B) return;
+  c.classList.toggle('picking', B.state === 'target');
+  [...c.children].forEach(d => {
+    const f = B.foes[+d.dataset.i], p = Math.max(0, f.hp / f.hpMax * 100);
+    d.querySelector('.fbar i').style.width = p + '%';
+    d.querySelector('.fhp').textContent = `HP ${Math.max(0, f.hp)}/${f.hpMax}`;
+    d.classList.toggle('sel', B.state === 'target' && +d.dataset.i === B.tsel);
+    d.style.opacity = f.alive ? 1 : 0.2;
+  });
+}
+function showMenu() {
+  B.state = 'menu'; B.pend = null;
+  document.getElementById('bMenu').style.display = 'block';
+  document.getElementById('bMsg').style.display = 'none';
+  document.getElementById('dice').style.display = 'none';
+  const list = actions();
+  B.sel = list.findIndex(actionUsable);
+  if (B.sel < 0) B.sel = 0;
+  const alive = livingFoes();
+  if (alive.length && (!B.foes[B.tsel] || !B.foes[B.tsel].alive)) B.tsel = B.foes.indexOf(alive[0]);
+  updateFoes(); renderMenu();
+}
+function renderMenu() {
+  const el = document.getElementById('bMenu'); el.innerHTML = '';
+  actions().forEach((m, i) => {
+    const ok = actionUsable(m), d = document.createElement('div');
+    d.className = 'opt' + (i === B.sel ? ' on' : '') + (ok ? '' : ' dis');
+    let tail = '';
+    if (m.cost && m.cost.san) tail = ` <span style="color:#9ad">SAN${m.cost.san}</span>`;
+    else if (m.consumes) tail = ` <span style="color:#9ad">×${itemCount(m.consumes)}</span>`;
+    d.innerHTML = m.label + tail;
+    d.onclick = () => { if (!ok) return; B.sel = i; renderMenu(); chooseMenu(); };
+    el.appendChild(d);
+  });
+}
+function renderStatus() {
+  const el = document.getElementById('bStatus');
+  const hpp = Math.max(0, S.hp / S.hpMax * 100), sp = Math.max(0, S.san / sanMax() * 100);
+  el.innerHTML = `<div class="cap">H（調査員）</div>` +
+    `HP ${S.hp}/${S.hpMax}<div class="bar"><i style="width:${hpp}%;background:${hpp < 30 ? '#e05050' : '#40c040'}"></i></div>` +
+    `SAN ${S.san}/${sanMax()}<div class="bar"><i style="width:${sp}%;background:${sp < 30 ? '#b060e0' : '#4080e0'}"></i></div>` +
+    `神話技能 ${S.mythos}`;
+}
+function chooseMenu() {
+  const a = actions()[B.sel];
+  if (!a || !actionUsable(a)) return;
+  if (a.ending) { battleMsg([a.text || ''], () => { hideBattleUI(); B = null; endGame(a.ending); }); return; }
+  if (a.heal) { doHeal(a); return; }
+  const alive = livingFoes();
+  if (alive.length > 1) { startTarget(a); return; }
+  doAttack(a, B.foes.indexOf(alive[0]));
+}
+function startTarget(a) {
+  B.state = 'target'; B.pend = a;
+  const alive = livingFoes();
+  if (!B.foes[B.tsel] || !B.foes[B.tsel].alive) B.tsel = B.foes.indexOf(alive[0]);
+  document.getElementById('bMenu').style.display = 'none';
+  document.getElementById('bMsg').style.display = 'block';
+  showTargetLine();
+}
+function showTargetLine() {
+  document.getElementById('bMsgT').textContent = `▶ ${B.foes[B.tsel].name} を狙う（←→で選択）`;
+  updateFoes();
+}
+function confirmTarget() {
+  const a = B.pend, t = B.tsel;
+  document.getElementById('bMsg').style.display = 'none';
+  B.state = 'menu'; B.pend = null;
+  doAttack(a, t);
+}
+function payCost(a) {
+  if (a.cost && a.cost.san) { S.san = Math.max(0, S.san - a.cost.san); }
+  if (a.consumes) useItem(a.consumes);
+  renderStatus(); updateHud();
+}
+function doAttack(a, ti) {
+  document.getElementById('bMenu').style.display = 'none';
+  const f = B.foes[ti];
+  payCost(a);
+  const scopes = [...(f.tags || []), f.id];
+  const hitmod = rollFormula(a.hit, scopes);
+  const r = roll2d6(hitmod, f.target);
+  const auto = a.auto_when && evalWhen(a.auto_when, S);
+  S.battleFirst = false;
+  const hit = auto || r.success;
+  const sign = hitmod >= 0 ? '+' : '';
+  const msgs = [`H の${a.label}！ 2D6${sign}${hitmod} = ${r.sum}${sign}${hitmod} = ${r.total}（目標${f.target}）${auto ? ' ※必中' : ''}`];
+  let dmg = 0, kill = false;
+  if (!auto && r.fumble) msgs.push(a.fumble_text || 'ファンブル！');
+  else if (hit) {
+    dmg = Math.max(1, rollFormula(a.damage, scopes) + vsMod(a, f));
+    if (r.crit) { dmg *= 2; msgs.push(a.crit_text || '会心！'); }
+    msgs.push(`${f.name}に ${dmg} のダメージ！`);
+    kill = (f.hp - dmg) <= 0;
+    if (kill) msgs.push(`${f.name}は ${a.kill_text || '倒れた'}。`);
+  } else msgs.push(a.miss_text || '手応えがない。');
+  animateDice(r, () => {
+    if (dmg) { f.hp -= dmg; if (kill) f.alive = false; updateFoes(); }
+    battleMsg(msgs, () => { hideDice(); afterPlayer(); });
+  });
+}
+function doHeal(a) {
+  document.getElementById('bMenu').style.display = 'none';
+  payCost(a);
+  const parts = [];
+  if (a.heal.hp) { const n = rollFormula(a.heal.hp); S.hp = Math.min(S.hpMax, S.hp + n); parts.push(`HP が ${n} 回復`); }
+  if (a.heal.san) { const n = rollFormula(a.heal.san); S.san = Math.min(sanMax(), S.san + n); parts.push(`SAN が ${n} 戻る`); }
+  renderStatus();
+  battleMsg([`${a.label}。${parts.join('、')}。`], () => afterPlayer());
+}
+function afterPlayer() {
+  renderStatus();
+  if (!livingFoes().length) { battleMsg(['場は静まった。'], () => finishBattle('win')); return; }
+  enemyTurn();
+}
+function enemyTurn() {
+  const acts = [], et = (SCENARIO.combat || {}).enemy_target || 8;
+  for (const f of livingFoes()) {
+    const r = roll2d6(f.atk || 0, et);
+    if (r.success) {
+      const lo = f.dmg[0], hi = f.dmg[1];
+      const dmg = lo + Math.floor(rnd() * (hi - lo + 1));
+      S.hp -= dmg; acts.push(`${f.name}の攻撃！ H は ${dmg} のダメージ！`);
+      if (f.san_on_crit && r.crit) { applySanLoss(f.san_on_crit); acts.push(`その動きは人のものではない。SAN が ${f.san_on_crit} 減った。`); }
+      if (S.hp <= 0) { S.hp = 0; break; }
+    } else acts.push(`${f.name}の攻撃！ H は かわした。`);
+  }
+  battleMsg(acts.length ? acts : ['相手はようすを見ている。'], () => {
+    renderStatus();
+    if (S.hp <= 0) { battleMsg(['H は倒れた……'], () => finishBattle('death')); return; }
+    if (S.san <= 0) { battleMsg(['……もう、何も正しく見えない。'], () => finishBattle('insane')); return; }
+    showMenu();
+  });
+}
+// 決着後の遷移。{ending:...} / {node:...} / {return:true} のいずれか。
+function finishBattle(how) {
+  const enc = B && B.enc;
+  hideBattleUI(); B = null;
+  const C = SCENARIO.combat || {};
+  // 遭遇に勝った場合はシナリオ全体の on_win ではなく、その場のタイル開放で終わる
+  if (how === 'win' && enc) {
+    clearEncounter(enc);
+    // 遭遇ごとに決着を持てる（最奥の戦闘だけエンディングへ、など）
+    const mp = MAPS[enc.map];
+    const ed = (mp && (mp.def.encounters || {})[enc.key]) || {};
+    if (ed.on_win) { applyResolution(ed.on_win); return; }
+    S.scene = 'map'; return;
+  }
+  const r = how === 'win' ? C.on_win : (how === 'insane' ? (C.on_insane || C.on_death) : C.on_death);
+  applyResolution(r);
+}
+// 決着の共通解決。{ending} / {node} / {revive} / 省略（マップへ戻る）。
+function applyResolution(r) {
+  if (!r) { S.scene = 'map'; return; }
+  if (r.ending) { endGame(r.ending); return; }
+  if (r.revive) { applyRevive(r.revive); return; }
+  if (r.node) { S.scene = 'map'; enterNode(r.node); return; }
+  S.scene = 'map';
+}
+// 敗北からの再挑戦。HPを一部戻して指定地点に復帰する。
+function applyRevive(v) {
+  if (v.hp) {
+    S.hp = (v.hp.ratio !== undefined)
+      ? Math.max(1, Math.floor(S.hpMax * v.hp.ratio))
+      : Math.max(1, rollFormula(v.hp));
+  }
+  if (v.san) {
+    S.san = (v.san.ratio !== undefined)
+      ? Math.max(1, Math.floor(S.sanStart * v.san.ratio))
+      : Math.min(sanMax(), S.san + rollFormula(v.san));
+  }
+  if (v.map) loadMap(v.map, v.x, v.y, v.dir);
+  S.scene = 'map'; updateHud();
+  if (v.text) dialogue(v.name || '', v.text);
+}
+function battleMsg(list, done) {
+  B.msgQ = list.slice(); B.onMsgEnd = done; B.state = 'msg';
+  document.getElementById('bMsg').style.display = 'block'; nextMsg();
+}
+function nextMsg() {
+  if (!B) return;
+  if (!B.msgQ.length) { const cb = B.onMsgEnd; B.onMsgEnd = null; document.getElementById('bMsg').style.display = 'none'; cb && cb(); return; }
+  document.getElementById('bMsgT').textContent = B.msgQ.shift();
+}
+
+
+// ============================== エンディング ================================
+function endGame(key) {
+  hideAll(); hideDice();
+  const e = SCENARIO.endings[key] || SCENARIO.endings.dawn;
+  const note = S.indefinite ? '（不定の狂気）' : '';
+  const stat = `　手がかり ${S.clues.size}/${clueTotal()} ・ 神話技能 ${S.mythos} ${note}　seed=${SEED}`;
+  if (e.win) {
+    S.scene = 'win';
+    document.getElementById('winTtl').textContent = e.title;
+    document.getElementById('winSub').textContent = e.text + stat;
+    show('win');
+  } else {
+    S.scene = 'over';
+    document.getElementById('overTtl').textContent = e.title;
+    document.getElementById('overSub').textContent = e.text + stat;
+    show('over');
+  }
+}
+
+// ============================== 入力 ========================================
+const keys = {};
+function onKey(k, down) { if (down) { if (keys[k]) return; keys[k] = true; keyPress(k); } else keys[k] = false; }
+function keyPress(k) {
+  if (ROLL) return;
+  const cp = document.getElementById('cluepanel');
+  if (cp.style.display === 'block') { if (k === 'cancel' || k === 'ok') cp.style.display = 'none'; return; }
+  if (S.scene === 'title') { if (k === 'ok') startGame(); return; }
+  if (S.scene === 'win' || S.scene === 'over') { if (k === 'ok') { // タイトル表記はシナリオ由来
+document.title = 'Perceptive World — ' + SCENARIO.meta.title;
+document.getElementById('ttlA').textContent = '— ' + SCENARIO.meta.title + ' —';
+document.getElementById('ttlB').textContent = SCENARIO.meta.subtitle || '';
+document.getElementById('prepLbl').textContent = (R.time || {}).label || 'のこり';
+setSeed(seedFromUrl()); startGame(); } return; }
+  if (S.scene === 'dialogue') {
+    if (dlgQ && dlgQ.choices && dlgQ.done) {
+      if (k === 'up') { dlgQ.sel = (dlgQ.sel - 1 + dlgQ.choices.length) % dlgQ.choices.length; renderChoices(); return; }
+      if (k === 'down') { dlgQ.sel = (dlgQ.sel + 1) % dlgQ.choices.length; renderChoices(); return; }
+    }
+    if (k === 'ok') advanceDialogue();
+    return;
+  }
+  if (S.scene === 'battle') {
+    if (!B) return;
+    const list = actions(), n = list.length;
+    if (B.state === 'menu') {
+      if (k === 'up' || k === 'down') {
+        const d = k === 'up' ? -1 : 1;
+        for (let i = 0; i < n; i++) { B.sel = (B.sel + d + n) % n; if (actionUsable(list[B.sel])) break; }
+        renderMenu();
+      } else if (k === 'ok') chooseMenu();
+    } else if (B.state === 'target') {
+      const alive = B.foes.map((f, i) => i).filter(i => B.foes[i].alive);
+      const p = alive.indexOf(B.tsel);
+      if (k === 'left' || k === 'up') { B.tsel = alive[(p - 1 + alive.length) % alive.length]; showTargetLine(); }
+      else if (k === 'right' || k === 'down') { B.tsel = alive[(p + 1) % alive.length]; showTargetLine(); }
+      else if (k === 'ok') confirmTarget();
+      else if (k === 'cancel') { document.getElementById('bMsg').style.display = 'none'; showMenu(); }
+    } else if (B.state === 'msg' && k === 'ok') nextMsg();
+    return;
+  }
+  if (S.scene === 'map') {
+    if (k === 'cancel') { toggleClues(); return; }
+    if (k === 'ok') { interact(); return; }
+    if (['up', 'down', 'left', 'right'].includes(k)) tryMove(k);
+  }
+}
+function hideAll() { ['dlg', 'choices', 'bStatus', 'bMenu', 'bMsg', 'dice', 'prep', 'foes', 'cluepanel'].forEach(id => document.getElementById(id).style.display = 'none'); }
+function hideBattleUI() { ['bStatus', 'bMenu', 'bMsg', 'dice', 'foes'].forEach(id => document.getElementById(id).style.display = 'none'); }
+function show(id) { document.getElementById(id).style.display = 'flex'; }
+function hideFull(id) { document.getElementById(id).style.display = 'none'; }
+
+// ============================== boot ========================================
+function startGame() {
+  hideFull('title'); hideFull('over'); hideFull('win');
+  resetParty(); initMaps();
+  const first = Object.keys(SCENARIO.maps)[0];
+  loadMap(first); S.scene = 'map';
+  document.getElementById('prep').style.display = 'block'; updateHud();
+  dialogue(SCENARIO.meta.intro_name, SCENARIO.meta.intro);
+}
+const KMAP = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  w: 'up', s: 'down', a: 'left', d: 'right', z: 'ok', Z: 'ok', Enter: 'ok', ' ': 'ok', x: 'cancel', X: 'cancel', Escape: 'cancel'
+};
+addEventListener('keydown', e => { const k = KMAP[e.key]; if (k) { e.preventDefault(); onKey(k, true); } });
+addEventListener('keyup', e => { const k = KMAP[e.key]; if (k) onKey(k, false); });
+function bindTouch() {
+  document.querySelectorAll('#pad .k,#btns .b').forEach(el => {
+    const k = el.dataset.k;
+    const dn = e => { e.preventDefault(); onKey(k, true); }, up = e => { e.preventDefault(); onKey(k, false); };
+    el.addEventListener('touchstart', dn, { passive: false }); el.addEventListener('touchend', up, { passive: false });
+    el.addEventListener('mousedown', dn); el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+  });
+  if ('ontouchstart' in window) { document.getElementById('pad').style.display = 'block'; document.getElementById('btns').style.display = 'flex'; }
+}
+document.getElementById('screen').addEventListener('click', e => {
+  if (e.target.closest('#pad') || e.target.closest('#btns') || e.target.closest('.opt') || e.target.closest('a') || e.target.closest('#cluepanel')) return;
+  if (['title', 'win', 'over', 'dialogue', 'battle'].includes(S.scene)) { onKey('ok', true); onKey('ok', false); }
+});
+function loop() {
+  S.tick++; tickRoll();
+  if (S.scene === 'map' && !ROLL) {
+    updateMove();
+    if (!S.player.moving) for (const d of ['up', 'down', 'left', 'right']) if (keys[d]) { tryMove(d); break; }
+    const tz = (R.time || {}).on_zero;
+    if (S.time <= 0 && tz && !S.flags.has('__timeout')) { S.flags.add('__timeout'); applyResolution(tz); }
+  }
+  if (S.scene === 'dialogue') typeDialogue();
+  draw();
+  requestAnimationFrame(loop);
+}
+setSeed(seedFromUrl());
+initMaps(); bindTouch(); show('title'); loop();
+
+</script>

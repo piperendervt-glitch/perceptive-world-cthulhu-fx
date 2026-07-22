@@ -1,0 +1,337 @@
+# scenario-foghorn.yaml — シナリオ2「霧笛の鳴る町」（フェーズA 段6）
+#
+# 手書きの cthulhu.html を、データ駆動スキーマへ移した真実源。
+# 生成: python3 tools/build_scenario.py design/scenario-foghorn.yaml -o foghorn-gen.html
+#
+# cthulhu.html はフェーズCの記録として残す。今後の変更は本ファイルに加える。
+#
+# 権利: 本シナリオはオリジナル。既存の商業シナリオの翻案ではない。
+#       神話語彙は H.P.ラヴクラフト作品（パブリックドメイン）由来のみ。
+
+meta:
+  id: foghorn
+  title: "霧笛の鳴る町"
+  subtitle: "クトゥルフ神話TRPG風シナリオ / 2D6判定"
+  original: true
+  intro_name: "1928年 コールドハーバー"
+  intro: "三日前、灯台守の息子が消えた。遺体は上がらない——この町では、一度も。町で3つまで調査を行い、南の道から岬へ向かえ。"
+
+character:
+  hp: 20
+  attributes: {str: 8, wil: 8, agi: 9}
+
+rules:
+  dice_convention: "2D6+修正（探索・戦闘・SAN すべて）"
+  crit: 12
+  fumble: 2
+  san:
+    mode: bar               # 2D6 + 意志 vs 目標値。上限固定、神話技能を使わない
+    start: 20
+    max: 20
+    check: {stat: wil}
+    on_zero: {ending: insane}
+  time:
+    label: "ちょうさ"
+    budget: 3               # 5つの調査地点から3つ（＝希少性はここで作る）
+    exhausted_text: "（調査は3つまで。夜が明ける前に岬へ向かおう。）"
+    # on_zero は置かない。使い切っても終わらず、岬へ向かうだけ。
+  exclusive_groups: []
+
+# ---------------------------------------------------------------------------
+# 修正値。スコープは敵のタグ／IDと、攻撃手段の種別。
+# ---------------------------------------------------------------------------
+vars:
+  hit:     {name: "命中"}
+  dmg:     {name: "ダメージ"}
+  stealth: {name: "隠密"}
+scopes: [priest, unclean, human, physical, ritual]
+
+items:
+  sedative: {name: "鎮静剤", desc: "戦闘中に使用。HPを回復し、SANを少し戻す"}
+
+clues:
+  tideword:  {name: "潮の刻の韻文", note: "祭司に通じる言葉。儀式が深く届く"}
+  tidetime:  {name: "潮の刻",       note: "干潮は午前三時。狙いが落ち着く"}
+  harpoon:   {name: "錆びた銛",     note: "素手よりずっと深く届く"}
+  reconmemo: {name: "岩場の記憶",   note: "裂け目と見張りの位置。忍び寄れる"}
+
+tiles:
+  walkable: ["=", ",", "p", "f"]
+  passable_extra: []
+  art:
+    "w": water
+    "p": pier
+    "=": stone
+    ",": turf
+    "T": tree
+    "x": rock
+    "f": cavefloor
+    "W": tide
+    "M": encounter
+    "B": encounter
+
+maps:
+  town:
+    caption: "コールドハーバー"
+    start: {x: 10, y: 7, dir: down}
+    light: 0
+    fog: true
+    # G1: シーン別グレーディング。霧の町は寒色に寄せ、彩度を落として持ち上げる
+    grade: {sat: 0.80, temp: -0.020, lift: 0.05, gamma: 1.04}
+    rows:
+      - "wwwwwwwwwwwwwwwwwwww"
+      - "wwwwwwwwwppwwwwwwwww"
+      - "=====,,,,pp,,,,,,==="
+      - "=F===,,,,==,,,,,,G=="
+      - "=====,,,,==,,,,,,,=="
+      - "===,,,,,,,,,,,,,,,=="
+      - "==T,,,,,,,,,,,,,,T=="
+      - "==,,,,,,,,,,,,,,,,,="
+      - "=L,,,,,,,,,,,,,,,,C="
+      - "==,,,,,,,,,,,,,,,,,="
+      - "==,,,,,T,,,,,,T,,,,="
+      - "==,,,,,,,,,,,,,,,,,="
+      - "===,,,,,,,,,,,,,,,=="
+      - "====,,,,,,,,,,,,,==="
+      - "=====,R,,,,,,,X,,==="
+      - "xxxxxxxxxxxxxxxxxxxx"
+  cave:
+    caption: "海蝕洞"
+    start: {x: 1, y: 1, dir: right}
+    light: 84
+    # 洞窟は暗く、わずかに緑寄りに沈める
+    grade: {sat: 0.72, temp: -0.010, lift: 0.00, gamma: 1.18}
+    enter_text: "潮の匂いが濃い。奥から、規則正しい低い音——霧笛に似た何かが、岩を伝って響いてくる。"
+    rows:
+      - "xxxxxxxxxxxxxxxxxx"
+      - "xffMfxxxxxxxxxxxxx"
+      - "xfxxfxxxxxxxxxxxxx"
+      - "xfxxffffMffxxxxxxx"
+      - "xfxxxxxxxxfxxxxxxx"
+      - "xffffxxxxxfxxxxxxx"
+      - "xxxxfxxxxxfffffxxx"
+      - "xxxxfffMffxxxxfxxx"
+      - "xxxxxxxxxfxxxxfxxx"
+      - "xxxxxxxWWfWxxxfxxx"
+      - "xxxxxxWWWfWxxffxxx"
+      - "xxxxffffffffffxxxx"
+      - "xxxxfffffBffffxxxx"
+      - "xxxxxxxxxxxxxxxxxx"
+    encounters:
+      "3,1":
+        name: "！ 気配"
+        intro: "見張りの信徒 が こちらの気配を探っている。"
+        foes: [cultist]
+        cleared_tile: "f"
+        avoid:
+          label: "身を潜めてやり過ごす【敏捷判定 目標8】"
+          check: {stat: agi, target: 8, mod_from: [stealth]}
+          on_success: {text: "息を殺し、脇をすり抜けた。"}
+          on_failure: {text: "濡れた岩が鳴った。向き直られる。"}
+      "8,3":
+        name: "！ 気配"
+        intro: "深きもの が こちらの気配を探っている。"
+        foes: [deep]
+        cleared_tile: "f"
+        san:                       # 初めて「不浄なもの」を見たときだけ
+          when: {not: {flag: seen_unclean}}
+          unlocks: seen_unclean
+          name: "！ 正気度チェック"
+          text: "松明の輪の中に、それは立っていた。人の背丈で、人の歩き方をしない。鰓が、乾いた音を立てて開く。"
+          target: 8
+          loss: [0, 3]
+        avoid:
+          label: "身を潜めてやり過ごす【敏捷判定 目標8】"
+          check: {stat: agi, target: 8, mod_from: [stealth]}
+          on_success: {text: "息を殺し、脇をすり抜けた。"}
+          on_failure: {text: "濡れた岩が鳴った。向き直られる。"}
+      "7,7":
+        name: "！ 気配"
+        intro: "信徒 ×2 が こちらの気配を探っている。"
+        foes: [cultist, cultist]
+        cleared_tile: "f"
+        avoid:
+          label: "身を潜めてやり過ごす【敏捷判定 目標8】"
+          check: {stat: agi, target: 8, mod_from: [stealth]}
+          on_success: {text: "松明の輪の外を回り込んだ。"}
+          on_failure: {text: "足元の貝殻が鳴った。二人が振り向く。"}
+      "9,12":
+        name: "最奥"
+        intro: "祭壇の間だ。潮騒に混じって、詠唱が聞こえる。"
+        fight_label: "踏み込む"
+        foes: [priest, deep]
+        cleared_tile: "f"
+        san:
+          when: {not: {flag: seen_priest}}
+          unlocks: seen_priest
+          name: "！ 正気度チェック"
+          text: "祭壇の向こうで、祭司が振り返った。顔の下半分が、顔ではない。"
+          target: 9
+          loss: [0, 4]
+        on_win: {ending: clear}     # 最奥の戦闘だけは勝利エンディングへ
+
+# ---------------------------------------------------------------------------
+# 調査（準備フェーズ）。5つのうち3つしか選べない。
+# ---------------------------------------------------------------------------
+spots:
+  "L":
+    name: "ミスカトニック大学 分館"
+    map: town
+    icon: book
+    states:
+      - text: "黴の匂う書庫で、H は町の古い教区簿を繰る。1846年以降、この町の溺死者はひとりも遺体が上がっていない。余白に走り書きされた韻文——潮の刻に唱えるべき言葉が、指先に焼き付いた。"
+        gives: tideword
+        vars: {"dmg@ritual": 2, "hit@priest": 2}
+        once: true
+      - text: "同じ頁を繰り返し読むだけだ。"
+        once: false
+  "C":
+    name: "聖ヨナ教会"
+    map: town
+    icon: door
+    states:
+      - text: "牧師は震える手で、乾いた薬包を二つ差し出した。「気付け薬だ。……あれを見たら、正気の側に戻る手綱がいる」。彼は最後まで H の目を見なかった。"
+        items: {sedative: 2}
+        once: true
+      - text: "牧師はもう何も言わない。"
+        once: false
+  "G":
+    name: "岬の灯台"
+    map: town
+    icon: tower
+    states:
+      - text: "灯台守は霧笛の記録簿を開いた。「潮が引くのは午前三時。あの晩、霧笛は鳴らしていない。……鳴っていたのは、海の側だ」。潮の刻を知った H の狙いは、落ち着いた。"
+        gives: tidetime
+        vars: {hit: 1}
+        once: true
+      - text: "灯台守は海を見たまま黙っている。"
+        once: false
+  "F":
+    name: "漁師小屋"
+    map: town
+    icon: locked
+    states:
+      - text: "打ち捨てられた小屋の梁に、錆びた銛が掛かっていた。柄は塩を吸って重い。素手よりは、ずっと深く届く。"
+        gives: harpoon
+        vars: {"dmg@physical": 2}
+        once: true
+      - text: "ほかに使えるものはない。"
+        once: false
+  "R":
+    name: "岬の岩場"
+    map: town
+    icon: carving
+    states:
+      - text: "干潮の岩場を一巡りする。海蝕洞へ降りる裂け目と、見張りの立つ位置を覚えた。最初の一撃は、外さない。"
+        gives: reconmemo
+        unlocks: recon
+        vars: {stealth: 2}
+        once: true
+      - text: "潮が満ちはじめている。"
+        once: false
+  "X":
+    name: "岬への道"
+    map: town
+    icon: signpost
+    node: headland
+
+# ---------------------------------------------------------------------------
+# ノード
+# ---------------------------------------------------------------------------
+nodes:
+  headland:
+    name: "岬への道"
+    text:
+      - when: {time_lte: 2}
+        text: "道は二手に分かれる。崖上をたどる小径と、干潮の岩場から海蝕洞へ降りる裂け目。"
+      - text: "（まだ何も掴んでいない。町で聞き込みをしよう。）"
+    choices:
+      - label: "崖上の小径を行く"
+        when: {time_lte: 2}
+        goto: {map: cave, x: 1, y: 1, dir: right}
+      - label: "岩場から降りる【敏捷判定 目標8】"
+        when: {time_lte: 2}
+        check:
+          stat: agi
+          target: 8
+          label: "岩場"
+          auto_when: {flag: recon}
+          auto_text: "偵察の記憶が裂け目へ導く。誰にも見咎められず、洞の入口に立った。（自動成功）"
+          on_success:
+            text: "濡れた岩を伝い、音もなく裂け目に降りた。"
+            goto: {map: cave, x: 1, y: 1, dir: right}
+          on_failure:
+            text: "足を滑らせ、落石が鳴った——が、身を伏せてやり過ごす。露見はしていない。"
+            goto: {map: cave, x: 1, y: 1, dir: right}
+      - {label: "町へ戻る", back: true}
+
+# ---------------------------------------------------------------------------
+# 敵と戦闘
+# ---------------------------------------------------------------------------
+enemies:
+  cultist:
+    name: "信徒"
+    hp: 5
+    atk: 0
+    dmg: [1, 2]
+    target: 6
+    tags: [human]
+    art: cultist
+  deep:
+    name: "深きもの"
+    hp: 6
+    atk: 1
+    dmg: [1, 3]
+    target: 7
+    tags: [unclean]
+    art: deep
+    san_on_crit: 2
+  priest:
+    name: "潮の祭司"
+    hp: 18
+    atk: 2
+    dmg: [2, 5]
+    target: 8
+    tags: [unclean, priest]
+    art: priest
+    san_on_crit: 3
+
+combat:
+  enemy_target: 8
+  actions:
+    - key: attack
+      label: "こうげき"
+      hit: {stat: str, mod_from: [hit]}
+      damage: {dice: [1, 6], stat: str, mod_from: [dmg]}
+      vs: {unclean: -1}                    # 不浄なものには物理が通りにくい
+      auto_when: {all: [{flag: recon}, {battle_first: true}]}   # 偵察していれば初撃必中
+      fumble_text: "ファンブル！ 手元が狂った。"
+      miss_text: "届かなかった。"
+      kill_text: "崩れ落ちた"
+    - key: ritual
+      label: "ぎしき"
+      cost: {san: 3}
+      hit: {stat: wil, mod_from: [hit]}
+      damage: {dice: [1, 6], flat: 3, stat: wil, mod_from: [dmg]}
+      vs: {human: -3}                      # 人間には言葉が効きにくい
+      fumble_text: "ファンブル！ 声が裏返り、言葉が散った。"
+      miss_text: "言葉が届かない。"
+      kill_text: "崩れ落ちた"
+    - key: med
+      label: "ちんせいざい"
+      consumes: sedative
+      heal: {hp: {dice: [1, 6], flat: 3}, san: 1}
+    - key: flee
+      label: "にげる"
+      ending: retreat
+      text: "……岩陰まで退いた。"
+  # 道中の遭遇は on_win を経由せずマップへ戻る。ここは最奥で全滅させたとき用。
+  on_win: null
+  on_death: {ending: collapse}
+  on_insane: {ending: insane}
+
+endings:
+  clear:   {win: true,  title: "夜明け",   text: "祭司は潮に還り、霧笛の音が止んだ。H は岩場を這い上がる。東の空が白い。町は、何も知らないままだ。"}
+  retreat:  {win: false, title: "撤退",           text: "岩陰で夜明けを待った。霧笛は、まだ鳴っている。"}
+  collapse: {win: false, title: "意識が途切れた…", text: "教会の長椅子で目を覚ました。まだ、夜は明けていない。"}
+  insane:  {win: false, title: "発狂…",   text: "H はもう、霧と潮の区別がつかない。"}

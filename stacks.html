@@ -1,0 +1,993 @@
+<!-- perceptive-world — 2D RPG demo (Famicom/SFC style)
+     scenario: stacks (「閉架書庫の夜」/ 探索主体・戦闘最小)
+     rules: 2D6+mod, crit=12, fumble=2 ／ HP と SAN（正気度）の二本立て
+     ※ 本ファイルは埋め込みアトラスを持たない（プロシージャル描画のみ）。
+       ゴブリン版 index.html とはエンジン構造だけを共有する独立シナリオ。 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Perceptive World — 閉架書庫の夜</title>
+<style>
+  :root{
+    --win:#182848; --winb:#f8f8f8; --wind:#3858a8;
+    --txt:#ffffff; --sel:#ffe040; --dim:#a8b0d0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;
+    font-family:'DotGothic16','Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;}
+  #wrap{position:fixed;inset:0;touch-action:none;display:flex;align-items:center;justify-content:center;}
+  #screen{position:relative;touch-action:manipulation;width:min(100vw, calc(100vh*8/7));height:min(100vh, calc(100vw*7/8));
+    background:#000;overflow:hidden;box-shadow:0 0 0 3px #333, 0 0 40px #000;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;
+    image-rendering:crisp-edges;}
+  /* retro windows */
+  .win{position:absolute;background:var(--win);border:3px solid var(--winb);
+    border-radius:4px;color:var(--txt);padding:8px 10px;line-height:1.55;
+    text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;
+    font-size:clamp(10px,3.1vmin,17px);}
+  .win .cap{color:var(--sel);}
+  #dlg{left:4%;right:4%;bottom:3%;min-height:20%;display:none;}
+  #dlg .name{color:var(--sel);font-weight:bold;margin-bottom:2px;}
+  #dlg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);
+    animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #choices{position:absolute;right:4%;bottom:calc(3% + 22%);display:none;min-width:36%;}
+  #choices .opt{padding:2px 6px 2px 20px;position:relative;cursor:pointer;}
+  #choices .opt.on::before{content:'▶';position:absolute;left:4px;color:var(--sel);}
+  /* battle */
+  #bStatus{left:3%;bottom:3%;width:44%;display:none;font-size:clamp(9px,2.7vmin,15px);}
+  #bStatus .bar{height:7px;background:#000;border:1px solid #6a7;margin:2px 0 5px;border-radius:2px;overflow:hidden;}
+  #bStatus .bar i{display:block;height:100%;}
+  #bMenu{right:3%;bottom:3%;width:44%;display:none;}
+  #bMenu .opt{padding:2px 6px 2px 22px;position:relative;cursor:pointer;}
+  #bMenu .opt.on::before{content:'▶';position:absolute;left:6px;color:var(--sel);}
+  #bMenu .opt.dis{color:#6a7092;}
+  #bMsg{left:3%;right:3%;bottom:3%;min-height:16%;display:none;}
+  #bMsg .adv{position:absolute;right:10px;bottom:6px;color:var(--sel);animation:blink 1s steps(2) infinite;font-size:0.8em;}
+  #prep{left:3%;top:3%;display:none;font-size:clamp(9px,2.6vmin,14px);padding:5px 9px;}
+  #zoom{position:absolute;right:3%;top:3%;display:none;flex-direction:column;gap:4px;align-items:flex-end;z-index:6;}
+  #zoom .zlvl{background:var(--win);border:3px solid var(--winb);border-radius:4px;color:#fff;
+    padding:4px 9px;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;box-shadow:0 0 0 2px #000 inset;}
+  #zoom .zb{background:#3858a8;border:2px solid #fff;border-radius:6px;color:#fff;cursor:pointer;
+    padding:6px 10px;font-family:inherit;font-size:clamp(9px,2.5vmin,14px);text-shadow:1px 1px 0 #000;
+    box-shadow:0 2px 0 #12244f;}
+  #zoom .zb:active{transform:translateY(2px);box-shadow:none;}
+  #zoom .zb:disabled{background:#33395a;color:#7078a0;border-color:#556;cursor:default;box-shadow:none;}
+
+  /* ===== detail +1/+2 : classic FF-style blue command window ===== */
+  #screen.hi .win, #screen.hi #zoom .zlvl{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb 0%,#14238a 55%,#0d1a6e 100%);
+    box-shadow:inset 0 0 0 2px #14239a, inset 0 0 0 4px #7aa0ff, 0 0 0 2px #0a1240, 0 2px 6px rgba(0,0,0,.5);
+    border-radius:7px;
+    color:#fff;
+  }
+  #screen.hi .win .cap, #screen.hi #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.hi #zoom .zb{
+    border:3px solid #eaf2ff;
+    background:linear-gradient(180deg,#3a5edb,#14238a);
+    box-shadow:inset 0 0 0 2px #7aa0ff, 0 3px 0 #0a1240;
+    border-radius:7px;
+  }
+  #screen.hi #zoom .zb:active{transform:translateY(2px);box-shadow:inset 0 0 0 2px #7aa0ff;}
+  #screen.hi #zoom .zb:disabled{background:#2a3560;color:#8a92c0;border-color:#8fa0d8;box-shadow:none;}
+
+  /* ===== detail +3 : well close-up "inspect" mode ===== */
+  /* the close-up art is shown as a DOM layer, NOT on the 256x224 canvas: drawing it there
+     squeezed a ~900px-tall source into ~180px before the canvas got scaled back up.
+     Box = FOCUS_AREA {x:16,y:8,w:224,h:180} of the 256x224 frame, in percent. */
+  #focusImg{position:absolute;left:6.25%;top:3.5714%;width:87.5%;height:80.3571%;
+    object-fit:contain;object-position:center;image-rendering:pixelated;
+    display:none;z-index:3;pointer-events:none;}
+  #focusImg.full{left:0;top:0;width:100%;height:100%;object-fit:cover;} /* lookout view is full-bleed */
+  #screen.lod3 #focusImg.on{display:block;}
+  #focus{position:absolute;left:0;right:0;bottom:5%;display:none;flex-direction:column;
+    align-items:center;gap:6px;z-index:7;pointer-events:none;}
+  #focus .fcap{
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#fff;padding:6px 22px;
+    letter-spacing:.18em;font-size:clamp(12px,3.6vmin,20px);text-shadow:2px 2px 0 #000;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 14px rgba(0,0,0,.7);}
+  #focus .fhint{color:#b9c6ee;font-size:clamp(9px,2.6vmin,14px);text-shadow:1px 1px 0 #000;}
+  #screen.lod3 #focus{display:flex;}
+  #screen.lod3 #prep{display:none !important;}
+  #screen.lod3 #zoom .zlvl{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#1a2340 0%,#0b1024 60%,#05070d 100%);
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 3px 10px rgba(0,0,0,.6);
+    color:#fff;letter-spacing:.08em;}
+  #screen.lod3 #zoom .zlvl .cap{color:#ffe8a0;}
+  #screen.lod3 #zoom .zb{
+    border:3px solid #cfd8f5;border-radius:8px;
+    background:linear-gradient(180deg,#243059,#0b1024);
+    box-shadow:inset 0 0 0 2px #6d84c8, 0 3px 0 #05070d;}
+  #screen.lod3 #zoom #zoomIn{display:none;}
+  #screen.lod3.tower #zoom #zoomIn{display:block;}   /* climbing still needs ＋拡大 */
+  #screen.lod3.room #zoom #zoomIn{display:block;}    /* +2 room scene can still zoom to +3 */
+  /* クラス名は .foe（敵ラベル）と衝突させないこと: #screen に .foe を付けると
+     .foe{position:absolute;transform:translateX(-50%)} を拾って画面ごとずれる。 */
+  #screen.lod3.foezoom #zoom #zoomIn{display:block;} /* 戦闘 +2（敵の拡大）はまだ +3 に寄れる */
+  /* 戦闘 +2/+3 の画面割り: 上=敵名とヒント / その下=敵HP / 中央=敵の画 /
+     右下=弱点(+3) / 左下=味方ステータス（従来位置のまま残す）。
+     どれも重ならないよう帯で分けている（味方HPを畳まないのが前提）。 */
+  #screen.lod3.foezoom #focus,
+  #screen.lod3.foe3    #focus{top:2%;bottom:auto;}
+  #screen.lod3 #bStatus{z-index:8;}                  /* 画の DOM 層(#focusImg)より前に出す */
+  #screen.lod3.foezoom #focusImg,
+  #screen.lod3.foe3    #focusImg{top:18%;height:52%;}   /* +2/+3 とも同じ帯・同じ精細経路 */
+  #screen.lod3.foe3 #focusMsg{top:auto;bottom:21%;left:50%;right:4%;}  /* 味方ステータスの右隣 */
+  /* コマンド窓とメッセージ窓だけ畳む（inline の display は残るので +1 で元の窓が戻る） */
+  #screen.lod3 #bMenu, #screen.lod3 #bMsg{display:none !important;}
+  #focusMsg{position:absolute;left:8%;right:8%;top:16%;display:none;z-index:8;pointer-events:none;
+    background:linear-gradient(180deg,rgba(26,35,64,.92) 0%,rgba(11,16,36,.92) 60%,rgba(5,7,13,.94) 100%);
+    border:3px solid #cfd8f5;border-radius:8px;color:#eef3ff;padding:10px 14px;line-height:1.6;
+    font-size:clamp(10px,3vmin,16px);text-shadow:2px 2px 0 #000;letter-spacing:.04em;
+    box-shadow:inset 0 0 0 2px #2c3c6e, inset 0 0 0 4px #6d84c8, 0 0 0 2px #000, 0 4px 16px rgba(0,0,0,.75);}
+  #focusMsg .gain{color:#ffe08a;}
+  #screen.lod3 #focusMsg.on{display:block;}
+  /* dice */
+  #dice{position:absolute;left:50%;top:30%;transform:translateX(-50%);display:none;gap:8px;z-index:5;}
+  #dice.shake{animation:diceshake .1s infinite;}
+  @keyframes diceshake{
+    0%{transform:translateX(-50%) translateY(0) rotate(0)}
+    30%{transform:translateX(-51%) translateY(-4px) rotate(-8deg)}
+    60%{transform:translateX(-49%) translateY(3px) rotate(7deg)}
+    100%{transform:translateX(-50%) translateY(0) rotate(0)}}
+  .die{width:clamp(24px,7.5vmin,44px);aspect-ratio:1;background:#fff;border:2px solid #000;
+    border-radius:6px;position:relative;box-shadow:0 3px 0 #888;}
+  .die.roll{animation:diehop .12s infinite alternate;}
+  @keyframes diehop{from{transform:translateY(0) rotate(-10deg)}to{transform:translateY(-3px) rotate(12deg)}}
+  .die .p{position:absolute;width:18%;aspect-ratio:1;background:#000;border-radius:50%;}
+  .die .n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:#111;font-weight:700;font-size:clamp(13px,4.2vmin,26px);}
+  .die .lbl{position:absolute;left:0;right:0;bottom:-1.15em;text-align:center;color:#cdd;
+    font-size:clamp(7px,2vmin,11px);text-shadow:1px 1px 0 #000;}
+  /* enemy HP labels */
+  #foes{position:absolute;inset:0;display:none;pointer-events:none;z-index:4;}
+  .foe{position:absolute;transform:translateX(-50%);text-align:center;width:26%;
+    font-size:clamp(8px,2.4vmin,13px);color:#fff;text-shadow:1px 1px 0 #000;line-height:1.1;}
+  .foe .fn{color:#ffcf6a;white-space:nowrap;}
+  .foe .fbar{height:5px;background:#000;border:1px solid #b55;border-radius:2px;margin:1px auto;width:80%;overflow:hidden;}
+  .foe .fbar i{display:block;height:100%;background:#e04040;}
+  .foe .fhp{font-size:.82em;color:#eee;}
+  /* 詳細度+1（通常の戦闘画面）では敵HPを伏せる。HPは+2/+3（対象の拡大表示）でだけ明かす。 */
+  .foe .fbar, .foe .fhp{display:none;}
+  /* +1 の対象選択中は、狙っている敵の名前を光らせる（複数敵の個別選択の手掛かり） */
+  #foes.picking .foe.sel .fn{color:#fff;text-shadow:0 0 6px #ffcf6a,0 0 2px #ffcf6a,1px 1px 0 #000;}
+  #foes.picking .foe.sel .fn::before{content:'▶';color:#ffcf6a;margin-right:2px;}
+  /* 詳細度+2/+3 : 対象の敵だけを 1 体表示（名前は #focus の見出しが出すので畳む） */
+  #foes.zoom .foe{display:none;}
+  #foes.zoom .foe.sel{display:block;left:50% !important;top:15% !important;width:70%;
+    font-size:clamp(10px,3vmin,17px);}
+  #foes.zoom .foe.sel .fn{display:none;}
+  #foes.zoom .foe.sel .fbar{display:block;height:8px;width:64%;border-radius:3px;}
+  #foes.zoom .foe.sel .fhp{display:block;font-size:1em;color:#fff;letter-spacing:.06em;}
+  /* title / end */
+  .full{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;
+    justify-content:center;color:#fff;text-align:center;background:rgba(0,0,10,.55);gap:10px;}
+  .full h1{font-size:clamp(18px,7vmin,44px);margin:0;color:#ffe040;text-shadow:2px 2px 0 #000,0 0 12px #b60;}
+  .full .sub{color:#cdd; font-size:clamp(10px,3vmin,16px);}
+  .full .press{margin-top:14px;color:#ffe040;animation:blink 1.1s steps(2) infinite;font-size:clamp(11px,3.4vmin,18px);}
+  @keyframes blink{50%{opacity:0}}
+  /* touch controls */
+  #pad{position:absolute;left:2%;bottom:2%;width:34vmin;height:34vmin;display:none;opacity:.75;touch-action:none;}
+  #pad .k{position:absolute;background:#2a2f4a;border:2px solid #cfd;border-radius:8px;color:#cfd;
+    display:flex;align-items:center;justify-content:center;font-size:5vmin;}
+  #pad .up{left:34%;top:0;width:32%;height:34%;} #pad .dn{left:34%;bottom:0;width:32%;height:34%;}
+  #pad .lf{left:0;top:34%;width:34%;height:32%;} #pad .rt{right:0;top:34%;width:34%;height:32%;}
+  #btns{position:absolute;right:2%;bottom:2%;display:none;gap:3vmin;opacity:.8;touch-action:none;}
+  #btns .b{width:14vmin;height:14vmin;border-radius:50%;background:#3858a8;border:3px solid #fff;
+    color:#fff;font-size:5vmin;display:flex;align-items:center;justify-content:center;}
+  #btns .b.b2{background:#a03028;}
+</style>
+
+<div id="wrap"><div id="screen">
+  <canvas id="cv" width="256" height="224"></canvas>
+  <img id="focusImg" alt="">
+
+  <div id="prep" class="win"><span id="prepLbl">よあけまで</span> <span id="prepN" class="cap">0/3</span></div>
+
+  <div id="zoom">
+    <div class="zlvl"><span id="zlvlLbl">しょうさいど</span> <span id="zlvlN" class="cap">0</span></div>
+    <button id="zoomIn" class="zb">＋ ズームイン</button>
+    <button id="zoomOut" class="zb">－ ズームアウト</button>
+  </div>
+
+  <div id="focusMsg"></div>
+
+  <div id="focus">
+    <div class="fcap"></div>
+    <div class="fhint">十字キー / －縮小 で戻る</div>
+  </div>
+
+  <div id="dlg" class="win"><div class="name" id="dName"></div><div id="dText"></div><span class="adv">▼</span></div>
+  <div id="choices" class="win"></div>
+
+  <div id="bStatus" class="win"></div>
+  <div id="bMenu" class="win"></div>
+  <div id="bMsg" class="win"><span id="bMsgT"></span><span class="adv">▼</span></div>
+  <div id="foes"></div>
+  <div id="dice"><div class="die" id="d1"></div><div class="die" id="d2"></div></div>
+
+  <div id="title" class="full">
+    <h1>PERCEPTIVE WORLD</h1>
+    <div class="sub">— 閉架書庫の夜 —</div>
+    <div class="sub" style="font-size:.8em;opacity:.8">探索主体シナリオ / SANチェックは1d100</div>
+    <div class="press">PRESS Z / TAP</div>
+  </div>
+  <div id="win" class="full"><h1 id="winTtl">クリア！</h1><div class="sub" id="winSub"></div><div class="press">PRESS Z / TAP</div></div>
+  <div id="over" class="full"><h1 style="color:#e55" id="overTtl">意識が途切れた…</h1><div class="sub" id="overSub">町の広場で目を覚ました。</div><div class="press">PRESS Z でさいちょうせん</div></div>
+
+  <div id="pad">
+    <div class="k up" data-k="up">▲</div><div class="k dn" data-k="down">▼</div>
+    <div class="k lf" data-k="left">◀</div><div class="k rt" data-k="right">▶</div>
+  </div>
+  <div id="btns"><div class="b b2" data-k="cancel">B</div><div class="b" data-k="ok">A</div></div>
+</div></div>
+
+<script>
+"use strict";
+// ============================================================================
+//  scenario: stacks 「閉架書庫の夜」 — 探索主体 / 戦闘は回避可能な1回のみ
+//
+//  【フェーズC】YAML ノード解釈エンジン(フェーズA)に先立ち、探索シナリオが
+//  必要とする語彙を *実装として* 洗い出すための試作。
+//  語彙は SPOT / ENDINGS の 2 テーブルに集約してある。ここが将来の
+//  design/scenario-stacks.yaml のスキーマ原型になる。
+//    when     … 手がかり/神話技能を見る述語（条件つき選択肢・再訪時の分岐）
+//    gives    … 手がかりの獲得
+//    mythos   … クトゥルフ神話技能の上昇（= SAN上限の低下）
+//    san      … 1d100 ロールアンダーの正気度チェック（成功/失敗の喪失量）
+//    unlocks  … 扉・階段の開放フラグ
+//    once     … 使い切りかどうか
+//
+//  【SAN仕様】クトゥルフ神話TRPG 7版準拠。
+//    ・SANチェックは 1d100 ロールアンダー（現在SAN以下で成功）
+//    ・喪失量は「成功/失敗」表記（例 1/1D6）
+//    ・SAN上限 = 99 − クトゥルフ神話技能。知るほど戻れる余地が減る
+//    ・1回で5点以上喪失 → 一時的狂気
+//    ・累計で開始SANの1/5を喪失 → 不定の狂気
+//    ・SAN 0 → 永久的狂気
+//  探索・戦闘の判定は既存2シナリオと同じ 2D6+修正のまま（規約は意図的に混在）。
+// ============================================================================
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+g.imageSmoothingEnabled = false;
+const TILE = 16, VW = 16, VH = 14;
+document.getElementById('zoom').style.display = 'none';
+
+function px(x, y, w, h, c) { g.fillStyle = c; g.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function d6() { return 1 + Math.floor(Math.random() * 6); }
+function d10() { return Math.floor(Math.random() * 10); }
+function d100() { const t = d10(), o = d10(); let v = t * 10 + o; if (v === 0) v = 100; return { v, t, o }; }
+function modOf(v) { return v - 8; }
+const HERO_STR = 8, HERO_WIL = 9, HERO_EDU = 10;   // 体力 / 意志 / 教育
+
+// ============================== maps ========================================
+// # 壁 / . 床 / b 書架 / S 階段 / 数字・英字 = 調査スポットID
+const F1_ROWS = [
+  "##################",
+  "#................#",
+  "#.bbbb....bbbb...#",
+  "#................#",
+  "#.bbbb....bbbb..4#",
+  "#................#",
+  "#....3......1....#",
+  "#................#",
+  "#.bbbb....bbbb...#",
+  "#................#",
+  "#......S....2....#",
+  "#................#",
+  "##################",
+];
+const B1_ROWS = [
+  "##################",
+  "#....S...........#",
+  "#.bb.bbb.bbb.bb..#",
+  "#.bb.bbb.bbb.bb..#",
+  "#................#",
+  "#.bb.5bb.bbb.bb.8#",
+  "#.bb.bbb.bbb.bb..#",
+  "#................#",
+  "#.bb.bbb.6bb.bb..#",
+  "#.bb.bbb.bbb.bb..#",
+  "#................#",
+  "#..7........T....#",
+  "##################",
+];
+const B2_ROWS = [
+  "##############",
+  "#............#",
+  "#....T.......#",
+  "#............#",
+  "#..9......A..#",
+  "#............#",
+  "#.....B......#",
+  "#............#",
+  "##############",
+];
+const WALK = new Set(['.']);
+
+function parseMap(rows, kind, sx, sy, dir) {
+  const m = rows.map(r => r.split(''));
+  return { kind, m, W: m[0].length, H: m.length, start: { x: sx, y: sy }, startDir: dir };
+}
+function buildF1() { const k = parseMap(F1_ROWS, 'f1', 8, 11, 'up'); k.warps = { '7,10': { to: 'b1', x: 5, y: 1, dir: 'down' } }; return k; }
+function buildB1() { const k = parseMap(B1_ROWS, 'b1', 5, 1, 'down'); k.warps = { '5,1': { to: 'f1', x: 7, y: 10, dir: 'down' }, '12,11': { to: 'b2', x: 5, y: 2, dir: 'down' } }; return k; }
+function buildB2() { const k = parseMap(B2_ROWS, 'b2', 5, 2, 'down'); k.warps = { '5,2': { to: 'b1', x: 12, y: 11, dir: 'up' } }; return k; }
+
+// ============================== 探索スポット（=将来のYAMLスキーマ原型） =====
+// states は上から順に when を評価し、最初に一致したものを採用する。
+const SPOT = {
+  '1': {
+    name: '司書の机', map: 'f1',
+    states: [
+      {
+        text: '机上の当直日誌。最後の記述は三日前——「B2の空気が変わった。石扉の刻印が、昨日と違う」。筆跡はそこで途切れている。',
+        gives: 'diary', mythos: 0, once: true,
+      },
+      { text: '日誌の続きはない。ページはそこで終わっている。', once: false },
+    ],
+  },
+  '2': {
+    name: '目録カード棚', map: 'f1',
+    states: [
+      {
+        when: c => c.has('slip'),
+        text: '借出票の請求番号を目録に当てる。該当は B1 の施錠書棚——「Cthäat Aquadingen 断簡」。閲覧には司書の鍵が要る。',
+        gives: 'callnum', unlocks: 'shelf', once: true,
+      },
+      { text: '厖大なカードの海。当たりをつける手がかりがなければ、一晩では終わらない。', once: false },
+    ],
+  },
+  '3': {
+    name: '書見台', map: 'f1',
+    states: [
+      {
+        when: c => c.has('page'),
+        text: '破れた頁を書見台の灯にかざす。透かしに、印刷ではない線が浮く。潮位表に似た数列と、閉じるための一句。',
+        gives: 'seal', mythos: 4,
+        san: { loss: [1, 6], label: '読めてしまったこと' },
+        once: true,
+      },
+      { text: '黄ばんだ書見台。硝子の下に何も挟まっていない。何か薄いものを載せれば読めそうだ。', once: false },
+    ],
+  },
+  '4': {
+    name: '玄関', map: 'f1',
+    states: [
+      { text: '内側から施錠されている。鍵は司書が持っていた——そしてその司書は、B1で死んでいた。夜明けまで、ここからは出られない。', once: false },
+    ],
+  },
+  '5': {
+    name: '貸出記録', map: 'b1',
+    states: [
+      {
+        text: '床に落ちた借出票。日付は司書の死んだ日。請求番号だけが読め、書名の欄は黒く塗り潰されている。',
+        gives: 'slip', once: true,
+      },
+      { text: '塗り潰しの下は、何度こすっても読めない。', once: false },
+    ],
+  },
+  '6': {
+    name: '発見現場', map: 'b1',
+    states: [
+      {
+        text: '床のチョーク跡。司書はここで、書架を見上げる姿勢のまま死んでいた。外傷はない。跡の内側の床板だけが、ひどく乾いている。',
+        gives: 'scene', mythos: 1,
+        san: { loss: [0, 3], label: '乾いた床' },
+        once: true,
+      },
+      { text: 'チョーク跡。床板の乾きは、今も広がっていない。', once: false },
+    ],
+  },
+  '7': {
+    name: '破れた頁', map: 'b1',
+    states: [
+      {
+        text: '書架の隙間に、一枚だけ挟まっていた。判読できる語は三つ——「潮」「名」「還れ」。紙は乾いているのに、指に湿りが移る。',
+        gives: 'page', mythos: 1,
+        san: { loss: [0, 2], label: '指に移る湿り' },
+        once: true,
+      },
+      { text: 'ほかの隙間には何もない。', once: false },
+    ],
+  },
+  '8': {
+    name: '施錠書棚', map: 'b1',
+    states: [
+      {
+        when: c => c.has('callnum'),
+        text: '硝子扉の中の断簡。写本者は、それを「名で呼べば潮へ還る」ものとして書いている。名は音写でのみ残されていた。読み上げれば、二度と忘れられない。',
+        gives: 'name', mythos: 5,
+        san: { loss: [1, 8], label: '名を知ること' },
+        unlocks: 'stair', once: true,
+      },
+      { text: '施錠されている。中身が何かを知らなければ、壊してまで開ける気にはなれない。', once: false },
+    ],
+  },
+  '9': {
+    name: '石扉の刻印', map: 'b2',
+    states: [
+      {
+        when: c => c.has('diary'),
+        text: '日誌の記述と照合する。刻印は確かに増えている——一日にひとつずつ。今日の分は、まだ濡れている。',
+        gives: 'carving', mythos: 2,
+        san: { loss: [1, 4], label: '増えていく刻印' },
+        once: true,
+      },
+      { text: '石の扉に、細かい刻印が並んでいる。意味も、増減も、比べるものがなければ分からない。', once: false },
+    ],
+  },
+  'A': {
+    name: '祭壇', map: 'b2',
+    states: [
+      {
+        text: '書庫の最奥に、書架ではないものが据えてある。石。海水の環。潮の匂いが、地下二階まで届いている。',
+        gives: 'altar', mythos: 2,
+        san: { loss: [1, 5], label: '地下の潮' },
+        once: true,
+      },
+      { text: '環の水位は、さっきより少しだけ高い。', once: false },
+    ],
+  },
+  'B': {
+    name: '最奥', map: 'b2',
+    states: [{ text: '', finale: true, once: false }],
+  },
+};
+
+// ============================== 状態 ========================================
+const SAN_START = 55, MYTHOS_START = 0;
+const S = {
+  scene: 'title', tick: 0,
+  player: { x: 8, y: 11, fx: 128, fy: 176, tx: 8, ty: 11, dir: 'up', moving: false },
+  cam: { x: 0, y: 0 }, map: null, mapKey: 'f1',
+  hp: 22, hpMax: 22,
+  san: SAN_START, sanStart: SAN_START, mythos: MYTHOS_START,
+  sanLostTotal: 0, indefinite: false,
+  shaken: 0,                       // 一時的狂気「震え」: 次のSANチェックに -10
+  clues: new Set(), flags: new Set(), used: new Set(),
+  time: 16, timeMax: 16,
+};
+function sanMax() { return 99 - S.mythos; }
+function resetParty() {
+  S.hp = 22; S.san = SAN_START; S.sanStart = SAN_START; S.mythos = MYTHOS_START;
+  S.sanLostTotal = 0; S.indefinite = false; S.shaken = 0;
+  S.clues = new Set(); S.flags = new Set(); S.used = new Set(); S.pendingTemp = false;
+  S.time = S.timeMax;
+}
+function loadMap(key, x, y, dir) {
+  S.mapKey = key; S.map = MAPS[key];
+  const p = S.player;
+  p.x = p.tx = (x !== undefined ? x : S.map.start.x);
+  p.y = p.ty = (y !== undefined ? y : S.map.start.y);
+  p.fx = p.x * TILE; p.fy = p.y * TILE;
+  p.dir = dir || S.map.startDir; p.moving = false;
+  centerCam();
+}
+function tileAt(x, y) { const m = S.map.m; if (y < 0 || x < 0 || y >= S.map.H || x >= S.map.W) return '#'; return m[y][x]; }
+function blocked(x, y) { const t = tileAt(x, y); if (WALK.has(t)) return false; return !(t === 'S' || t === 'T'); }
+function centerCam() {
+  const p = S.player, mw = S.map.W * TILE, mh = S.map.H * TILE;
+  S.cam.x = mw <= 256 ? -(256 - mw) / 2 : Math.max(0, Math.min(mw - 256, p.fx + 8 - 128));
+  S.cam.y = mh <= 224 ? -(224 - mh) / 2 : Math.max(0, Math.min(mh - 224, p.fy + 8 - 112));
+}
+
+// ============================== 描画 ========================================
+function drawTile(t, x, y, tk) {
+  if (t === '#') { wall(x, y); return; }
+  floor(x, y);
+  if (t === 'b') shelf(x, y);
+  else if (t === 'S' || t === 'T') stair(x, y);
+  else if (SPOT[t]) spotMark(x, y, t, tk);
+}
+function wall(x, y) {
+  px(x, y, 16, 16, '#3a3128');
+  g.fillStyle = '#463c30'; g.fillRect(x + 1, y + 1, 6, 6); g.fillRect(x + 9, y + 8, 6, 6);
+  g.fillStyle = '#2a231c'; g.fillRect(x, y + 7, 16, 1);
+}
+function floor(x, y) {
+  px(x, y, 16, 16, '#5b4a36');
+  g.fillStyle = '#654f3a'; g.fillRect(x, y + 4, 16, 3); g.fillRect(x, y + 11, 16, 2);
+  g.fillStyle = '#4c3d2c'; g.fillRect(x + 7, y, 1, 16);
+}
+function shelf(x, y) {
+  px(x, y + 1, 16, 15, '#4a3524');
+  g.fillStyle = '#33241a'; g.fillRect(x, y + 6, 16, 2); g.fillRect(x, y + 12, 16, 2);
+  const cols = ['#7a4a3a', '#5a5a7a', '#6a6a4a', '#7a6a4a', '#4a5a5a'];
+  for (let i = 0; i < 7; i++) { g.fillStyle = cols[(x + y + i) % 5]; g.fillRect(x + 1 + i * 2, y + 2, 2, 4); }
+  for (let i = 0; i < 7; i++) { g.fillStyle = cols[(x + y + i + 2) % 5]; g.fillRect(x + 1 + i * 2, y + 8, 2, 4); }
+}
+function stair(x, y) {
+  px(x, y, 16, 16, '#2a231c');
+  g.fillStyle = '#54453a'; g.fillRect(x + 2, y + 11, 12, 3); g.fillRect(x + 4, y + 7, 8, 3); g.fillRect(x + 6, y + 3, 4, 3);
+}
+function spotMark(x, y, t, tk) {
+  const done = S.used.has(t);
+  if (t === 'B') { g.fillStyle = '#101018'; g.fillRect(x + 2, y + 2, 12, 12); g.fillStyle = (tk >> 4) % 2 ? '#3a5a7a' : '#25405a'; g.fillRect(x + 5, y + 5, 6, 6); return; }
+  if (t === 'A') { g.fillStyle = '#6a6a72'; g.fillRect(x + 2, y + 5, 12, 9); g.fillStyle = '#2f5e6a'; g.fillRect(x + 4, y + 6, 8, 3); return; }
+  if (t === '9') { g.fillStyle = '#7a7570'; g.fillRect(x + 1, y + 1, 14, 14); g.fillStyle = '#4a4540'; for (let i = 0; i < 4; i++) g.fillRect(x + 3, y + 3 + i * 3, 10, 1); return; }
+  if (t === '4') { g.fillStyle = '#3a2a1c'; g.fillRect(x + 1, y, 14, 16); g.fillStyle = '#c8a84a'; g.fillRect(x + 11, y + 8, 2, 2); return; }
+  if (t === '8') { g.fillStyle = '#4a3524'; g.fillRect(x, y + 1, 16, 15); g.fillStyle = '#8fa8b8'; g.globalAlpha = .5; g.fillRect(x + 2, y + 3, 12, 10); g.globalAlpha = 1; g.fillStyle = '#c8a84a'; g.fillRect(x + 7, y + 8, 2, 2); return; }
+  // 卓上・床置きの調査物
+  g.fillStyle = done ? '#5a5048' : '#8a7a5a';
+  g.fillRect(x + 3, y + 6, 10, 7);
+  g.fillStyle = done ? '#4a4038' : '#c8bc98'; g.fillRect(x + 4, y + 4, 8, 4);
+  if (!done && (tk >> 4) % 2) { g.fillStyle = '#ffe08a'; g.fillRect(x + 7, y + 2, 2, 2); }
+}
+const PAL = { coat: '#4a4a56', coatd: '#33333d', hair: '#3a2a1c', skin: '#e8c49a', boot: '#22201c' };
+function drawHero(x, y, dir, step) {
+  const oy = y + (step ? 1 : 0);
+  px(x + 4, oy + 1, 8, 4, PAL.hair);
+  px(x + 5, oy + 4, 6, 3, PAL.skin);
+  if (dir !== 'up') { px(x + 6, oy + 5, 1, 1, '#221'); px(x + 9, oy + 5, 1, 1, '#221'); }
+  px(x + 4, oy + 7, 8, 6, PAL.coat); px(x + 4, oy + 10, 8, 3, PAL.coatd);
+  px(x + 3, oy + 8, 1, 4, PAL.coatd); px(x + 12, oy + 8, 1, 4, PAL.coatd);
+  const s = step ? 1 : -1;
+  px(x + 5, oy + 13, 2, 3 - (s > 0 ? 1 : 0), PAL.boot);
+  px(x + 9, oy + 13, 2, 3 - (s < 0 ? 1 : 0), PAL.boot);
+}
+function lampLight() {                       // 手提げランプ: 周囲以外を落とす
+  const p = S.player, cx = Math.round(p.fx) - S.cam.x + 8, cy = Math.round(p.fy) - S.cam.y + 8;
+  const r = S.mapKey === 'f1' ? 96 : (S.mapKey === 'b1' ? 76 : 64);
+  const gr = g.createRadialGradient(cx, cy, r * 0.35, cx, cy, r);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,6,0.82)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+}
+function draw() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 224);
+  if (S.scene === 'battle') { drawBattle(); return; }
+  if (S.scene === 'title' || !S.map) return;
+  const cx = Math.round(S.cam.x), cy = Math.round(S.cam.y);
+  const x0 = Math.floor(cx / TILE), y0 = Math.floor(cy / TILE);
+  for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+    drawTile(S.map.m[ty][tx], tx * TILE - cx, ty * TILE - cy, S.tick);
+  }
+  const p = S.player;
+  drawHero(Math.round(p.fx) - cx, Math.round(p.fy) - cy, p.dir, p.moving ? ((S.tick >> 3) % 2) : 0);
+  lampLight();
+}
+function drawBattle() {
+  const gr = g.createLinearGradient(0, 0, 0, 224);
+  gr.addColorStop(0, '#05070f'); gr.addColorStop(1, '#141a26');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+  if (!B) return;
+  const f = B.foes[0]; if (!f || !f.alive) return;
+  const cx = 128, s = 2.6, w = (a, b, c, d, col) => px(cx + a * s, 140 + b * s, c * s, d * s, col);
+  w(-8, -26, 16, 22, '#141c26');
+  g.globalAlpha = .45; w(-11, -30, 22, 30, '#223a52'); g.globalAlpha = 1;
+  w(-5, -22, 3, 3, '#cfe8f0'); w(2, -22, 3, 3, '#cfe8f0');
+  w(-4.2, -21.2, 1.4, 1.4, '#0a1418'); w(2.8, -21.2, 1.4, 1.4, '#0a1418');
+  for (let i = 0; i < 5; i++) w(-7 + i * 3, -6, 2, 6 + (i % 3) * 2, '#1a2634');
+  g.globalAlpha = .3; w(-13, -34, 26, 36, '#3a6a8a'); g.globalAlpha = 1;
+}
+
+// ============================== 会話 ========================================
+let dlgQ = null;
+function dialogue(name, text, choices) {
+  S.scene = 'dialogue'; dlgQ = { name, text, choices, typed: 0, done: false, sel: 0 };
+  const el = document.getElementById('dlg'); el.style.display = 'block';
+  const dn = document.getElementById('dName');
+  dn.textContent = name || ''; dn.style.display = name ? 'block' : 'none';
+  document.getElementById('dText').textContent = '';
+  document.getElementById('choices').style.display = 'none';
+}
+function typeDialogue() {
+  if (!dlgQ || dlgQ.done) return;
+  if (dlgQ.typed < dlgQ.text.length) {
+    dlgQ.typed += 1;
+    document.getElementById('dText').textContent = dlgQ.text.slice(0, dlgQ.typed);
+    if (dlgQ.typed >= dlgQ.text.length) { dlgQ.done = true; showChoices(); }
+  }
+}
+function showChoices() {
+  if (!dlgQ || !dlgQ.choices) return;
+  const el = document.getElementById('choices'); el.innerHTML = ''; dlgQ.sel = 0;
+  dlgQ.choices.forEach((c, i) => {
+    const d = document.createElement('div'); d.className = 'opt' + (i === 0 ? ' on' : '');
+    d.textContent = c.label;
+    d.onclick = () => { dlgQ.sel = i; renderChoices(); chooseDialogue(); };
+    el.appendChild(d);
+  });
+  el.style.display = 'block';
+}
+function renderChoices() {
+  const el = document.getElementById('choices');
+  [...el.children].forEach((c, i) => c.className = 'opt' + (i === dlgQ.sel ? ' on' : ''));
+}
+function advanceDialogue() {
+  if (!dlgQ) return;
+  if (!dlgQ.done) { dlgQ.typed = dlgQ.text.length; document.getElementById('dText').textContent = dlgQ.text; dlgQ.done = true; showChoices(); return; }
+  if (dlgQ.choices) { chooseDialogue(); return; }
+  closeDialogue();
+}
+function chooseDialogue() { const c = dlgQ.choices[dlgQ.sel]; closeDialogue(); c.go && c.go(); }
+function closeDialogue() {
+  document.getElementById('dlg').style.display = 'none';
+  document.getElementById('choices').style.display = 'none';
+  dlgQ = null; if (S.scene === 'dialogue') S.scene = 'map';
+}
+
+// ============================== ダイス ======================================
+let ROLL = null;
+function showPips(el, n) {
+  el.innerHTML = '';
+  const pos = { 1: [[50, 50]], 2: [[25, 25], [75, 75]], 3: [[25, 25], [50, 50], [75, 75]], 4: [[25, 25], [75, 25], [25, 75], [75, 75]], 5: [[25, 25], [75, 25], [50, 50], [25, 75], [75, 75]], 6: [[25, 22], [75, 22], [25, 50], [75, 50], [25, 78], [75, 78]] }[n];
+  pos.forEach(([x, y]) => { const p = document.createElement('div'); p.className = 'p'; p.style.left = (x - 9) + '%'; p.style.top = (y - 9) + '%'; el.appendChild(p); });
+}
+function showNum(el, n, label) {
+  el.innerHTML = '';
+  const d = document.createElement('div'); d.className = 'n'; d.textContent = n; el.appendChild(d);
+  if (label) { const l = document.createElement('div'); l.className = 'lbl'; l.textContent = label; el.appendChild(l); }
+}
+function renderDice(v) {                       // v: {kind:'d6',dc:[a,b]} | {kind:'d100',t,o}
+  const w = document.getElementById('dice'); w.style.display = 'flex';
+  const e1 = document.getElementById('d1'), e2 = document.getElementById('d2');
+  if (v.kind === 'd100') { showNum(e1, v.t * 10, '10の位'); showNum(e2, v.o, '1の位'); }
+  else { showPips(e1, v.dc[0]); showPips(e2, v.dc[1]); }
+}
+function hideDice() {
+  const w = document.getElementById('dice'); w.style.display = 'none'; w.classList.remove('shake');
+  document.getElementById('d1').classList.remove('roll'); document.getElementById('d2').classList.remove('roll');
+}
+function animateDice(final, onDone) {
+  const w = document.getElementById('dice'); w.style.display = 'flex'; w.classList.add('shake');
+  document.getElementById('d1').classList.add('roll'); document.getElementById('d2').classList.add('roll');
+  ROLL = { t: 0, dur: 24, settle: 16, final, onDone };
+  renderDice(final.kind === 'd100' ? { kind: 'd100', t: d10(), o: d10() } : { kind: 'd6', dc: [d6(), d6()] });
+}
+function tickRoll() {
+  if (!ROLL) return;
+  ROLL.t++;
+  if (ROLL.t < ROLL.dur) {
+    if (ROLL.t % 2 === 0) renderDice(ROLL.final.kind === 'd100' ? { kind: 'd100', t: d10(), o: d10() } : { kind: 'd6', dc: [d6(), d6()] });
+  } else if (ROLL.t === ROLL.dur) {
+    renderDice(ROLL.final);
+    document.getElementById('dice').classList.remove('shake');
+    document.getElementById('d1').classList.remove('roll'); document.getElementById('d2').classList.remove('roll');
+  } else if (ROLL.t >= ROLL.dur + ROLL.settle) { const cb = ROLL.onDone; ROLL = null; cb && cb(); }
+}
+function roll2d6(mod, target) {
+  const dc = [d6(), d6()], sum = dc[0] + dc[1];
+  const crit = sum === 12, fumble = sum === 2, total = sum + mod;
+  return { kind: 'd6', dc, sum, crit, fumble, total, success: crit || (!fumble && total >= target), mod, target };
+}
+
+// ============================== SAN（CoC 7版準拠） ==========================
+// 1d100 ロールアンダー。喪失は「成功/失敗」。上限は 99 − クトゥルフ神話技能。
+function sanCheck(spec, headline, body, after) {
+  const before = S.san;
+  const eff = Math.max(1, before - (S.shaken ? 10 : 0));
+  const r = d100();
+  const ok = r.v <= eff;
+  // loss は CoC の「成功/失敗」表記。loss[1] = N は 1dN を意味する。
+  const lost = ok ? spec.loss[0] : (spec.loss[1] > 0 ? 1 + Math.floor(Math.random() * spec.loss[1]) : 0);
+  animateDice({ kind: 'd100', t: r.t, o: r.o }, () => {
+    const shakeNote = S.shaken ? `（震え -10 → 目標${eff}）` : '';
+    S.shaken = 0;
+    const line = `1d100 = ${r.v} ／ 目標 SAN ${before}${shakeNote} → ${ok ? '成功' : '失敗'}`;
+    applySanLoss(lost);
+    const tail = lost ? ` 正気度が ${lost} 減った。（SAN ${S.san}/${sanMax()}）` : ' 正気度は削られなかった。';
+    const nxt = [];
+    if (S.san <= 0) nxt.push({ label: '……', go: () => { hideDice(); endGame('mad'); } });
+    else nxt.push({ label: '続ける', go: () => { hideDice(); afterSan(after); } });
+    dialogue(headline, `${body} ${line}。${tail}`, nxt);
+  });
+}
+function applySanLoss(n) {
+  if (!n) return;
+  S.san = Math.max(0, S.san - n);
+  S.sanLostTotal += n;
+  if (n >= 5) S.pendingTemp = true;                            // 1回で5点以上 → 一時的狂気
+  if (!S.indefinite && S.sanLostTotal >= Math.floor(S.sanStart / 5)) S.indefinite = true;  // 累計1/5 → 不定の狂気
+}
+const TEMP_MADNESS = [
+  { name: '失神', text: 'H の膝が抜けた。次に気づいたとき、蝋燭が一本ぶん短くなっている。', apply: () => { S.time = Math.max(0, S.time - 2); } },
+  { name: '震え', text: '指が言うことを聞かない。次に何かを直視するとき、目を逸らせないだろう。', apply: () => { S.shaken = 1; } },
+  { name: '幻聴', text: '書架の向こうで、誰かが同じ頁を繰り返し繰っている。振り返っても、誰もいない。', apply: () => { S.flags.add('hallu'); } },
+];
+function afterSan(after) {
+  if (S.pendingTemp) {
+    S.pendingTemp = false;
+    const m = TEMP_MADNESS[Math.floor(Math.random() * TEMP_MADNESS.length)];
+    m.apply(); updateHud();
+    dialogue('一時的狂気：' + m.name, m.text, [{ label: '続ける', go: () => { after && after(); } }]);
+    return;
+  }
+  after && after();
+}
+function gainMythos(n) {
+  if (!n) return;
+  S.mythos += n;
+  if (S.san > sanMax()) S.san = sanMax();     // 知るほど、戻れる上限が下がる
+}
+
+// ============================== 探索 ========================================
+function pickState(sp) {
+  for (const st of sp.states) { if (!st.when || st.when(S.clues, S)) return st; }
+  return sp.states[sp.states.length - 1];
+}
+function investigate(t) {
+  const sp = SPOT[t]; if (!sp) return;
+  if (t === 'B') { finale(); return; }
+  const st = pickState(sp);
+  if (st.once && S.used.has(t)) {
+    const alt = sp.states[sp.states.length - 1];
+    dialogue(sp.name, alt.text || '……ここで得るものは、もうない。'); return;
+  }
+  if (st.once) {
+    S.used.add(t);
+    if (st.gives) S.clues.add(st.gives);
+    if (st.unlocks) S.flags.add(st.unlocks);
+    if (st.mythos) gainMythos(st.mythos);
+    spendTime();
+  }
+  const body = S.flags.has('hallu') && st.once
+    ? st.text + '（——読み終えた瞬間、その文が本当にそう書かれていたか、自信が持てない。）'
+    : st.text;
+  updateHud();
+  if (st.san) { sanCheck(st.san, sp.name, body, null); return; }
+  dialogue(sp.name, body);
+}
+function spendTime() {
+  S.time = Math.max(0, S.time - 1);
+  updateHud();
+}
+function updateHud() {
+  document.getElementById('prepN').textContent =
+    `${S.time} ／ SAN ${S.san}/${sanMax()} ／ 神話 ${S.mythos}`;
+}
+
+// ============================== 移動 ========================================
+const DIRV = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+function tryMove(dir) {
+  const p = S.player; if (p.moving) return; p.dir = dir;
+  const [dx, dy] = DIRV[dir], nx = p.x + dx, ny = p.y + dy;
+  if (blocked(nx, ny)) return;
+  p.tx = nx; p.ty = ny; p.moving = true;
+}
+function updateMove() {
+  const p = S.player; if (!p.moving) return;
+  const gx = p.tx * TILE, gy = p.ty * TILE, spd = 2;
+  p.fx += Math.sign(gx - p.fx) * spd; p.fy += Math.sign(gy - p.fy) * spd;
+  if (Math.abs(gx - p.fx) < spd) p.fx = gx;
+  if (Math.abs(gy - p.fy) < spd) p.fy = gy;
+  centerCam();
+  if (p.fx === gx && p.fy === gy) { p.x = p.tx; p.y = p.ty; p.moving = false; onStep(); }
+}
+function onStep() {
+  const w = S.map.warps && S.map.warps[S.player.x + ',' + S.player.y];
+  if (!w) return;
+  if (w.to === 'b2' && !S.flags.has('stair')) {
+    dialogue('下り階段', '踊り場から先は、灯が届かない。降りるべき理由が——名前が、まだない。'); return;
+  }
+  loadMap(w.to, w.x, w.y, w.dir);
+  const cap = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' }[w.to];
+  dialogue(cap, w.to === 'b2' ? '空気が変わった。潮の匂いが、地下二階まで届いている。' : '');
+}
+function interact() {
+  const p = S.player, [dx, dy] = DIRV[p.dir], tx = p.x + dx, ty = p.y + dy;
+  const t = tileAt(tx, ty);
+  if (SPOT[t]) { investigate(t); return; }
+  if (t === 'b') { dialogue('書架', '請求番号順。目当てが分からなければ、ただの壁だ。'); return; }
+}
+
+// ============================== 終盤 ========================================
+function finale() {
+  const c = S.clues;
+  const opts = [];
+  if (c.has('seal')) opts.push({ label: '封じの一句を唱える', go: () => endGame('seal') });
+  if (c.has('name')) opts.push({ label: '名を呼ぶ', go: () => endGame('name') });
+  opts.push({ label: '灯を掲げて対峙する', go: () => startBattle() });
+  opts.push({ label: '引き返す', go: () => { } });
+  const known = [...c].length;
+  dialogue('最奥',
+    `書架の切れ目に、書架でないものが立っている。頁を繰る音がして、繰るための手がない。${known >= 5 ? '——H には、それが何であるかの見当がついている。' : '——H には、それが何であるかが分からない。'}`,
+    opts);
+}
+let B = null;
+function startBattle() {
+  S.scene = 'battle';
+  B = { foes: [{ name: '書架のもの', hp: 20, hpMax: 20, atk: 2, dmg: [3, 7], target: 9, alive: true }], state: 'menu', sel: 0, msgQ: [], onMsgEnd: null };
+  hideAll();
+  document.getElementById('bStatus').style.display = 'block';
+  document.getElementById('foes').style.display = 'block';
+  renderFoes(); showMenu(); renderStatus();
+}
+function renderFoes() {
+  const c = document.getElementById('foes'); c.innerHTML = '';
+  B.foes.forEach((f, i) => {
+    const d = document.createElement('div'); d.className = 'foe'; d.dataset.i = i;
+    d.style.left = '50%'; d.style.top = '20%';
+    d.innerHTML = `<div class="fn">${f.name}</div><div class="fbar"><i></i></div><div class="fhp"></div>`;
+    c.appendChild(d);
+  });
+  updateFoes();
+}
+function updateFoes() {
+  const c = document.getElementById('foes'); if (!B) return;
+  [...c.children].forEach(d => {
+    const f = B.foes[+d.dataset.i], p = Math.max(0, f.hp / f.hpMax * 100);
+    d.querySelector('.fbar i').style.width = p + '%';
+    d.querySelector('.fhp').textContent = `HP ${Math.max(0, f.hp)}/${f.hpMax}`;
+    d.style.opacity = f.alive ? 1 : 0.2;
+  });
+}
+const MENU = [{ k: 'attack', t: 'たたかう' }, { k: 'flee', t: 'にげる' }];
+function showMenu() {
+  B.state = 'menu';
+  const el = document.getElementById('bMenu'); el.style.display = 'block';
+  document.getElementById('bMsg').style.display = 'none';
+  document.getElementById('dice').style.display = 'none';
+  B.sel = 0; renderMenu();
+}
+function renderMenu() {
+  const el = document.getElementById('bMenu'); el.innerHTML = '';
+  MENU.forEach((m, i) => {
+    const d = document.createElement('div');
+    d.className = 'opt' + (i === B.sel ? ' on' : '');
+    d.textContent = m.t;
+    d.onclick = () => { B.sel = i; renderMenu(); chooseMenu(); };
+    el.appendChild(d);
+  });
+}
+function renderStatus() {
+  const el = document.getElementById('bStatus');
+  const hpp = Math.max(0, S.hp / S.hpMax * 100), sp = Math.max(0, S.san / sanMax() * 100);
+  el.innerHTML = `<div class="cap">H（調査員）</div>` +
+    `HP ${S.hp}/${S.hpMax}<div class="bar"><i style="width:${hpp}%;background:${hpp < 30 ? '#e05050' : '#40c040'}"></i></div>` +
+    `SAN ${S.san}/${sanMax()}<div class="bar"><i style="width:${sp}%;background:${sp < 30 ? '#b060e0' : '#4080e0'}"></i></div>` +
+    `神話技能 ${S.mythos}`;
+}
+function chooseMenu() {
+  const k = MENU[B.sel].k;
+  if (k === 'flee') { battleMsg(['灯を落とし、階段へ走った。'], () => { hideBattleUI(); B = null; endGame('flee'); }); return; }
+  doAttack();
+}
+function doAttack() {
+  document.getElementById('bMenu').style.display = 'none';
+  const f = B.foes[0];
+  const hitmod = modOf(HERO_STR);
+  const r = roll2d6(hitmod, f.target);
+  const msgs = [`H は灯を叩きつけた！ 2D6${hitmod >= 0 ? '+' : ''}${hitmod} = ${r.total}（目標${f.target}）`];
+  let dmg = 0, kill = false;
+  if (r.fumble) msgs.push('ファンブル！ 灯が転がり、闇が広がる。');
+  else if (r.success) {
+    dmg = Math.max(1, d6() + modOf(HERO_STR)); if (r.crit) { dmg *= 2; msgs.push('会心！'); }
+    msgs.push(`${f.name}に ${dmg} のダメージ！`);
+    kill = (f.hp - dmg) <= 0; if (kill) msgs.push(`${f.name}は 形を失った。`);
+  } else msgs.push('手応えがない。');
+  animateDice(r, () => {
+    if (dmg) { f.hp -= dmg; if (kill) f.alive = false; updateFoes(); }
+    battleMsg(msgs, () => { hideDice(); if (kill) { hideBattleUI(); B = null; endGame('kill'); return; } enemyTurn(); });
+  });
+}
+function enemyTurn() {
+  const f = B.foes[0], r = roll2d6(f.atk, 8), acts = [];
+  if (r.success) {
+    const dmg = f.dmg[0] + Math.floor(Math.random() * (f.dmg[1] - f.dmg[0] + 1));
+    S.hp -= dmg; acts.push(`${f.name}が身を寄せた。H は ${dmg} のダメージ！`);
+    if (S.hp <= 0) S.hp = 0;
+  } else acts.push('それは、まだこちらを見ていない。');
+  battleMsg(acts, () => {
+    renderStatus();
+    if (S.hp <= 0) { battleMsg(['H は倒れた……'], () => { hideBattleUI(); B = null; endGame('dead'); }); return; }
+    showMenu();
+  });
+}
+function battleMsg(list, done) {
+  B.msgQ = list.slice(); B.onMsgEnd = done; B.state = 'msg';
+  document.getElementById('bMsg').style.display = 'block';
+  nextMsg();
+}
+function nextMsg() {
+  if (!B.msgQ.length) { const cb = B.onMsgEnd; B.onMsgEnd = null; document.getElementById('bMsg').style.display = 'none'; cb && cb(); return; }
+  document.getElementById('bMsgT').textContent = B.msgQ.shift();
+}
+
+// ============================== エンディング ================================
+const CLUE_TOTAL = Object.values(SPOT).reduce((n, sp) => n + sp.states.filter(st => st.gives).length, 0);
+const ENDINGS = {
+  seal: { win: true, ttl: '封印', sub: '一句が石に吸われ、頁を繰る音が止んだ。夜明けの光が、閲覧室の窓から届く。' },
+  name: { win: true, ttl: '送還', sub: 'H は名を呼んだ。それは潮へ還った。——名は、H の中に残った。' },
+  kill: { win: true, ttl: '破壊', sub: '形は失われた。だが石扉の刻印は、翌日もひとつ増えていた。' },
+  flee: { win: false, ttl: '生還', sub: '夜明けに扉は開いた。書庫は封鎖され、司書の死因は「心不全」と記録された。' },
+  dawn: { win: false, ttl: '夜明け', sub: '調べ足りないまま朝が来た。扉は開き、そして書庫は閉ざされた。' },
+  dead: { win: false, ttl: '行方不明', sub: '翌朝、閲覧室に灯だけが残されていた。' },
+  mad: { win: false, ttl: '永久的狂気', sub: 'H はもう、頁と潮の区別がつかない。' },
+};
+function endGame(key) {
+  hideAll(); hideDice();
+  const e = ENDINGS[key] || ENDINGS.dawn;
+  const found = S.clues.size;
+  const note = S.indefinite ? '（不定の狂気）' : '';
+  if (e.win) {
+    S.scene = 'win'; document.getElementById('winTtl') && (document.getElementById('winTtl').textContent = e.ttl);
+    document.getElementById('winSub').textContent = `${e.sub}　手がかり ${found}/${CLUE_TOTAL} ・ 神話技能 ${S.mythos} ${note}`;
+    show('win');
+  } else {
+    S.scene = 'over';
+    document.getElementById('overTtl').textContent = e.ttl;
+    document.getElementById('overSub').textContent = `${e.sub}　手がかり ${found}/${CLUE_TOTAL} ・ 神話技能 ${S.mythos} ${note}`;
+    show('over');
+  }
+}
+
+// ============================== 入力 ========================================
+const keys = {};
+function onKey(k, down) { if (down) { if (keys[k]) return; keys[k] = true; keyPress(k); } else keys[k] = false; }
+function keyPress(k) {
+  if (ROLL) return;
+  if (S.scene === 'title') { if (k === 'ok') startGame(); return; }
+  if (S.scene === 'win' || S.scene === 'over') { if (k === 'ok') { resetParty(); startGame(); } return; }
+  if (S.scene === 'dialogue') {
+    if (dlgQ && dlgQ.choices && dlgQ.done) {
+      if (k === 'up') { dlgQ.sel = (dlgQ.sel - 1 + dlgQ.choices.length) % dlgQ.choices.length; renderChoices(); return; }
+      if (k === 'down') { dlgQ.sel = (dlgQ.sel + 1) % dlgQ.choices.length; renderChoices(); return; }
+    }
+    if (k === 'ok') advanceDialogue();
+    return;
+  }
+  if (S.scene === 'battle') {
+    if (!B) return;
+    if (B.state === 'menu') {
+      if (k === 'up') { B.sel = (B.sel - 1 + MENU.length) % MENU.length; renderMenu(); }
+      else if (k === 'down') { B.sel = (B.sel + 1) % MENU.length; renderMenu(); }
+      else if (k === 'ok') chooseMenu();
+    } else if (B.state === 'msg' && k === 'ok') nextMsg();
+    return;
+  }
+  if (S.scene === 'map') {
+    if (k === 'ok') { interact(); return; }
+    if (['up', 'down', 'left', 'right'].includes(k)) tryMove(k);
+  }
+}
+function hideAll() { ['dlg', 'choices', 'bStatus', 'bMenu', 'bMsg', 'dice', 'prep', 'foes'].forEach(id => document.getElementById(id).style.display = 'none'); }
+function hideBattleUI() { ['bStatus', 'bMenu', 'bMsg', 'dice', 'foes'].forEach(id => document.getElementById(id).style.display = 'none'); }
+function show(id) { document.getElementById(id).style.display = 'flex'; }
+function hideFull(id) { document.getElementById(id).style.display = 'none'; }
+
+// ============================== boot ========================================
+let MAPS;
+function initMaps() { MAPS = { f1: buildF1(), b1: buildB1(), b2: buildB2() }; }
+function startGame() {
+  hideFull('title'); hideFull('over'); hideFull('win');
+  resetParty(); initMaps(); loadMap('f1'); S.scene = 'map';
+  document.getElementById('prep').style.display = 'block'; updateHud();
+  dialogue('1928年 ミスカトニック大学分館',
+    '閉架書庫で司書が死んだ。外傷はない。H に許されたのは一晩だけだ。玄関は内側から施錠されている——鍵は、死んだ司書が持っていた。');
+}
+
+const KMAP = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  w: 'up', s: 'down', a: 'left', d: 'right', z: 'ok', Z: 'ok', Enter: 'ok', ' ': 'ok', x: 'cancel', X: 'cancel', Escape: 'cancel'
+};
+addEventListener('keydown', e => { const k = KMAP[e.key]; if (k) { e.preventDefault(); onKey(k, true); } });
+addEventListener('keyup', e => { const k = KMAP[e.key]; if (k) onKey(k, false); });
+function bindTouch() {
+  document.querySelectorAll('#pad .k,#btns .b').forEach(el => {
+    const k = el.dataset.k;
+    const dn = e => { e.preventDefault(); onKey(k, true); }, up = e => { e.preventDefault(); onKey(k, false); };
+    el.addEventListener('touchstart', dn, { passive: false }); el.addEventListener('touchend', up, { passive: false });
+    el.addEventListener('mousedown', dn); el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+  });
+  if ('ontouchstart' in window) { document.getElementById('pad').style.display = 'block'; document.getElementById('btns').style.display = 'flex'; }
+}
+document.getElementById('screen').addEventListener('click', e => {
+  if (e.target.closest('#pad') || e.target.closest('#btns') || e.target.closest('.opt') || e.target.closest('a')) return;
+  if (['title', 'win', 'over', 'dialogue', 'battle'].includes(S.scene)) { onKey('ok', true); onKey('ok', false); }
+});
+function loop() {
+  S.tick++;
+  tickRoll();
+  if (S.scene === 'map' && !ROLL) {
+    updateMove();
+    if (!S.player.moving) for (const d of ['up', 'down', 'left', 'right']) if (keys[d]) { tryMove(d); break; }
+    if (S.time <= 0 && !S.flags.has('dawned')) { S.flags.add('dawned'); endGame('dawn'); }
+  }
+  if (S.scene === 'dialogue') typeDialogue();
+  draw();
+  requestAnimationFrame(loop);
+}
+initMaps(); bindTouch(); show('title'); loop();
+</script>

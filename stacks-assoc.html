@@ -1363,7 +1363,7 @@ draw = function () {
   if (FX.on && mapDrawn) _fxWorld();
   // プリポストフック: 注視シーン等、「ポスト処理を受けたい上書き描画」の差し込み口。
   // FXモードに依存せず、マップ描画時は常に呼ぶ（FX OFF でもシーンは出る）。
-  if (typeof globalThis.FX_PREPOST === 'function' && mapDrawn) globalThis.FX_PREPOST();
+  if (typeof globalThis.FX_PREPOST === 'function' && (mapDrawn || S.scene === 'battle')) globalThis.FX_PREPOST();
   if (!FX.on) return;
   if (FX.mode >= 3 && (mapDrawn || S.scene === 'battle')) _fxPost();
 };
@@ -1441,6 +1441,10 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
 
 // --- UI: ズームUIの復活＋発見語パネル ----------------------------------------
 (function () {
+  // デバッグボタン（FX/DoF）を左側HUD直下へ移動（右上のしょうてん窓との被りを解消）
+  const fb = document.getElementById('fxBtn'), db = document.getElementById('dofBtn');
+  if (fb) { fb.style.right = 'auto'; fb.style.left = '3%'; fb.style.top = '14%'; }
+  if (db) { db.style.right = 'auto'; db.style.left = '3%'; db.style.top = '19.5%'; }
   const z = document.getElementById('zoom');
   z.style.display = 'flex';
   document.getElementById('zlvlLbl').textContent = 'しょうてん';
@@ -1452,10 +1456,11 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   document.getElementById('screen').appendChild(panel);
 })();
 function _assocUI() {
+  const panel = document.getElementById('wordsPanel');
+  if (panel) panel.style.display = S.scene === 'battle' ? 'none' : 'block';
   const n = document.getElementById('zlvlN');
   if (ASSOC.focus) {
-    const cap = 1 + (ASSOC.lod[ASSOC.focus] || 0);
-    n.textContent = ASSOC.depth + '/' + cap;
+    n.textContent = ASSOC.depth + '/' + _zoomCap(ASSOC.focus);
   } else n.textContent = '0';
   const wl = document.getElementById('wordsList');
   if (!ASSOC.found.length) wl.textContent = '—';
@@ -1463,12 +1468,21 @@ function _assocUI() {
     const tail = ASSOC.found.slice(-3).join('・');
     wl.textContent = (ASSOC.found.length > 3 ? '(' + ASSOC.found.length + ') …' : '') + tail;
   }
-  document.getElementById('zoomIn').disabled = !_zoomableSpot() && !ASSOC.focus ? true : (ASSOC.focus && ASSOC.depth >= 1 + (ASSOC.lod[ASSOC.focus] || 0));
+  document.getElementById('zoomIn').disabled = !_zoomableSpot() && !ASSOC.focus ? true : (ASSOC.focus && ASSOC.depth >= _zoomCap(ASSOC.focus));
   document.getElementById('zoomOut').disabled = ASSOC.depth <= 0;
 }
 
 // --- 隣接スポットの検出 --------------------------------------------------------
+function _zoomCap(id) { return id === '@foe' ? 2 : 1 + (ASSOC.lod[id] || 0); }
+function _resetZoom() {
+  ASSOC.depth = 0; ASSOC.focus = null; ASSOC.zoom = 1; ASSOC.zoomTarget = 1;
+  const fz = document.getElementById('foes'); if (fz) fz.style.visibility = '';
+  _assocUI();
+}
 function _zoomableSpot() {
+  if (S.scene === 'battle') {
+    return (typeof B !== 'undefined' && B && B.foes[0] && B.foes[0].alive) ? { id: '@foe' } : null;
+  }
   if (S.scene !== 'map' || !S.map) return null;
   const p = S.player;
   for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
@@ -1482,13 +1496,17 @@ function _zoomableSpot() {
 function _zoomIn() {
   const cur = ASSOC.focus ? { id: ASSOC.focus } : _zoomableSpot();
   if (!cur) return;
-  const cap = 1 + (ASSOC.lod[cur.id] || 0);
+  const cap = _zoomCap(cur.id);
   if (ASSOC.depth >= cap) return;
-  if (!ASSOC.focus) { const s = _zoomableSpot(); ASSOC.focus = s.id; ASSOC.fx = s.x; ASSOC.fy = s.y; }
+  if (!ASSOC.focus) {
+    const s = _zoomableSpot(); ASSOC.focus = s.id;
+    if (s.id === '@foe') { const fz = document.getElementById('foes'); if (fz) fz.style.visibility = 'hidden'; }
+    else { ASSOC.fx = s.x; ASSOC.fy = s.y; }
+  }
   ASSOC.depth++;
   ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 7;
-  // 語の発見（この深度に語があり未発見なら）
-  const w = (ASSOC_TREE.spots[ASSOC.focus].words || {})[ASSOC.depth];
+  // 語の発見（この深度に語があり未発見なら。敵にはない）
+  const w = ASSOC.focus === '@foe' ? null : (ASSOC_TREE.spots[ASSOC.focus].words || {})[ASSOC.depth];
   if (w && !ASSOC.found.includes(w)) {
     ASSOC.found.push(w);
     ASSOC.note = '「' + w + '」を見つけた';
@@ -1500,7 +1518,10 @@ function _zoomOut() {
   if (ASSOC.depth <= 0) return;
   ASSOC.depth--;
   ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 1;
-  if (ASSOC.depth === 0) ASSOC.focus = null;
+  if (ASSOC.depth === 0) {
+    if (ASSOC.focus === '@foe') { const fz = document.getElementById('foes'); if (fz) fz.style.visibility = ''; }
+    ASSOC.focus = null;
+  }
   _assocUI();
 }
 document.getElementById('zoomIn').addEventListener('click', e => { e.stopPropagation(); _zoomIn(); });
@@ -1675,6 +1696,57 @@ function _makeScene(id, depth) {
   return c;
 }
 
+// --- 敵の注視シーン: px() を記録モードにして描画矩形列を採取し、任意倍率で再生 ---
+// 手続き描画は実質ベクター。フレーム拡大ではなく矩形の再生なので、寄るほど形が鮮明になる
+let _foeDL = null, _foeDLName = '';
+function _recordFoeDL() {
+  const f = (typeof B !== 'undefined' && B) ? B.foes[0] : null;
+  if (!f || !f.alive) return null;
+  if (_foeDL && _foeDLName === f.name) return _foeDL;
+  const rects = [];
+  const _pxOrig = px;
+  px = function (x, y, w2, h2, col) { rects.push({ x: (x - 128) / 2.6, y: (y - 140) / 2.6, w: w2 / 2.6, h: h2 / 2.6, col, a: g.globalAlpha }); };
+  try { drawBattle(); } finally { px = _pxOrig; }
+  _foeDL = rects; _foeDLName = f.name;
+  _cardCache.delete('@foe:1'); _cardCache.delete('@foe:2');
+  return rects;
+}
+function _makeFoeScene(depth) {
+  const key = '@foe:' + depth;
+  if (_cardCache.has(key)) return _cardCache.get(key);
+  const DL = _recordFoeDL(); if (!DL) return null;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 224;
+  const q = c.getContext('2d'); q.imageSmoothingEnabled = false;
+  const gr0 = q.createLinearGradient(0, 0, 0, 224);
+  gr0.addColorStop(0, '#04060d'); gr0.addColorStop(1, '#101622');
+  q.fillStyle = gr0; q.fillRect(0, 0, 256, 224);
+  const K = [0, 4.6, 6.4][depth] || 6.4, cx = 128, cy = 118;
+  const rp = (r, dx, dy, col, a) => { q.globalAlpha = a; q.fillStyle = col;
+    q.fillRect(Math.round(cx + (r.x + (dx || 0)) * K), Math.round(cy + (r.y + (dy || 0)) * K), Math.max(1, Math.round(r.w * K)), Math.max(1, Math.round(r.h * K))); };
+  // 疑似3D押し出し（深度2）: 不透明矩形のシルエットを右下へ暗色積層
+  if (depth >= 2) for (let j = 3; j >= 1; j--) for (const r of DL) if (r.a >= .99) rp(r, j * .8, j * .8, '#060a12', .6);
+  // 本体再生（記録時のアルファを再現。グロー層はぼかして雰囲気を保つ）
+  for (const r of DL) {
+    if (r.a < .99) { q.save(); try { q.filter = 'blur(2px)'; } catch (e) { } rp(r, 0, 0, r.col, r.a * .9); q.restore(); }
+    else rp(r, 0, 0, r.col, 1);
+  }
+  // 輪郭ベベル: 不透明矩形の上辺に冷光・下辺に影（クリーチャーは冷色）
+  q.globalAlpha = 1;
+  for (const r of DL) if (r.a >= .99) {
+    const bx = Math.round(cx + r.x * K), by = Math.round(cy + r.y * K), bw = Math.max(1, Math.round(r.w * K));
+    q.fillStyle = 'rgba(200,230,255,.16)'; q.fillRect(bx, by, bw, 1);
+    q.fillStyle = 'rgba(0,0,0,.28)'; q.fillRect(bx, by + Math.max(1, Math.round(r.h * K)) - 1, bw, 1);
+  }
+  // 名札（ui.nameY・敵名）
+  const f = B.foes[0];
+  q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
+  const nw2 = q.measureText(f.name).width + 16;
+  q.fillStyle = 'rgba(4,6,12,.7)'; q.fillRect(128 - nw2 / 2, ASSOC.ui.nameY - 10, nw2, 14);
+  q.fillStyle = 'rgba(190,220,255,.95)'; q.fillText(f.name, 128, ASSOC.ui.nameY + 1);
+  _cardCache.set(key, c);
+  return c;
+}
+
 // --- 描画（FX_PREPOST）: 走行ズーム→シーン合成→動的ランプ光。ポスト処理はこの後に乗る ---
 const _Zcv = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 224; return c; })();
 const _Zg = _Zcv.getContext('2d');
@@ -1685,9 +1757,10 @@ function _spotScreen() {
 globalThis.FX_DOF_OVERRIDE = () => ASSOC.depth > 0 ? { fy: 104, band: 108, fall: 14 } : null;
 globalThis.FX_PREPOST = function () {
   const now = S.tick;
-  // 波紋（対象スポットから拡がる輪）
+  const inBattle = S.scene === 'battle';
+  // 波紋（対象スポットから拡がる輪・マップのみ）
   ASSOC.ripples = ASSOC.ripples.filter(r => now - r.t0 < 150);
-  for (const r of ASSOC.ripples) {
+  if (!inBattle) for (const r of ASSOC.ripples) {
     if (r.mapKey !== S.mapKey) continue;
     const sx = r.tx * TILE - Math.round(S.cam.x) + 8, sy = r.ty * TILE - Math.round(S.cam.y) + 8;
     const t = (now - r.t0) / 150, rad = 6 + t * 90;
@@ -1701,7 +1774,7 @@ globalThis.FX_PREPOST = function () {
   // ズーム: 走行中はフレーム拡大、到達に近づくとフルブリードシーンへクロスフェード
   ASSOC.zoom += (ASSOC.zoomTarget - ASSOC.zoom) * 0.14;
   if (ASSOC.zoom > 1.01 && ASSOC.focus) {
-    const [sx, sy] = _spotScreen();
+    const [sx, sy] = ASSOC.focus === '@foe' ? [128, 110] : _spotScreen();
     _Zg.clearRect(0, 0, 256, 224); _Zg.drawImage(cv, 0, 0);
     g.save();
     g.imageSmoothingEnabled = false;
@@ -1716,22 +1789,31 @@ globalThis.FX_PREPOST = function () {
       const prog = Math.max(0, Math.min(1, (ASSOC.zoom - 1) / span));
       const a = Math.max(0, Math.min(1, (prog - .55) / .35));
       if (a > 0) {
-        const scene = _makeScene(ASSOC.focus, ASSOC.depth);
+        const scene = ASSOC.focus === '@foe' ? _makeFoeScene(ASSOC.depth) : _makeScene(ASSOC.focus, ASSOC.depth);
+        if (!scene) { _resetZoom(); return; }
         g.save(); g.globalAlpha = a * a * (3 - 2 * a);   // smoothstep
         g.drawImage(scene, 0, 0);
         g.restore();
-        // 動的ランプ光: 手提げの明滅をシーンに落とす（キャッシュ外の動的パス）
+        // 動的光: 書斎ではランプの暖色明滅、敵注視では冷たい脈動リム
         const T = FX.tune;
         const fl = .9 + T.flickAmp * 2 * Math.sin(now * T.flickSpd) + .04 * Math.sin(now * T.flickSpd * 2.7 + 1);
         g.save(); g.globalAlpha = a;
-        g.globalCompositeOperation = 'soft-light';
-        let gr = g.createRadialGradient(128, 120, 20, 128, 120, 210 * fl);
-        gr.addColorStop(0, 'rgba(255,206,140,.75)'); gr.addColorStop(1, 'rgba(20,26,60,.6)');
-        g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
-        g.globalCompositeOperation = 'lighter';
-        gr = g.createRadialGradient(128, 130, 0, 128, 130, 90 * fl);
-        gr.addColorStop(0, 'rgba(255,190,110,.14)'); gr.addColorStop(1, 'rgba(255,190,110,0)');
-        g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+        if (ASSOC.focus === '@foe') {
+          g.globalCompositeOperation = 'lighter';
+          const pu = .8 + .2 * Math.sin(now * .05);
+          let gr = g.createRadialGradient(128, 110, 10, 128, 110, 120 * pu);
+          gr.addColorStop(0, 'rgba(90,150,210,.10)'); gr.addColorStop(1, 'rgba(90,150,210,0)');
+          g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+        } else {
+          g.globalCompositeOperation = 'soft-light';
+          let gr = g.createRadialGradient(128, 120, 20, 128, 120, 210 * fl);
+          gr.addColorStop(0, 'rgba(255,206,140,.75)'); gr.addColorStop(1, 'rgba(20,26,60,.6)');
+          g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+          g.globalCompositeOperation = 'lighter';
+          gr = g.createRadialGradient(128, 130, 0, 128, 130, 90 * fl);
+          gr.addColorStop(0, 'rgba(255,190,110,.14)'); gr.addColorStop(1, 'rgba(255,190,110,0)');
+          g.fillStyle = gr; g.fillRect(0, 0, 256, 224);
+        }
         g.restore();
       }
     }
@@ -1770,6 +1852,7 @@ FXA.lights = function () {
 const _assocBaseDraw = draw;
 draw = function () {
   _assocBaseDraw();   // 描画本体は FX_PREPOST 経由（ポスト処理より前）で行われる
+  if (ASSOC.focus === '@foe' && S.scene !== 'battle') _resetZoom();   // 戦闘終了で即時復帰
   if (S.scene === 'map' && S.tick - ASSOC.lastBatch >= ASSOC.batchEvery) { ASSOC.lastBatch = S.tick; _assocBatch(); }
   if ((S.tick & 15) === 0) _assocUI();
 };

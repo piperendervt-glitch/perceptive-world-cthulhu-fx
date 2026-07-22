@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -123,6 +123,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const sideDark = pxAt(c2x, 140, Math.min(222, e2 + 3)) < pxAt(c2x, 140, Math.max(2, e2 - 12)) - 8;
   chk('深度2で押し出し側面の暗部が物体下に存在', sideDark, `edge=${e2}`);
   T.zout(); await sleep(400);
+  // デバッグボタンは左側へ移動済み（右上のしょうてん窓と被らない）
+  const fb = w.document.getElementById('fxBtn');
+  chk('FXボタンが左側にある', fb && fb.style.left === '3%' && fb.style.right === 'auto');
+  // 戦闘ズーム: 戦闘開始→敵に2段階ズーム→シーン生成→戦闘外でリセット
+  T.startB('lurker'); await sleep(600);
+  chk('戦闘開始', S.scene === 'battle');
+  chk('発見語パネルは戦闘中非表示', w.document.getElementById('wordsPanel').style.display === 'none');
+  T.zin(); await sleep(500);
+  chk('戦闘中は敵へズームできる', T.ASSOC.focus === '@foe' && T.ASSOC.depth === 1);
+  T.zin(); await sleep(900);
+  chk('敵は深度2まで', T.ASSOC.depth === 2);
+  T.zin(); await sleep(100);
+  chk('深度2で上限', T.ASSOC.depth === 2);
+  chk('敵シーンがキャッシュされる', T.cards.has('@foe:1') && T.cards.has('@foe:2'));
+  chk('敵名DOMは注視中非表示', w.document.getElementById('foes').style.visibility === 'hidden');
+  // 戦闘から離脱（にげる相当: シーンを強制mapへ）→ ズーム状態が自動リセット
+  S.scene = 'map'; await sleep(500);
+  chk('戦闘外へ出るとズーム自動リセット', T.ASSOC.depth === 0 && T.ASSOC.focus === null);
+  chk('敵名DOMの表示が復元される', w.document.getElementById('foes').style.visibility === '');
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

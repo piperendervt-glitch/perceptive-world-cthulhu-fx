@@ -337,7 +337,7 @@ draw = function () {
   if (FX.on && mapDrawn) _fxWorld();
   // プリポストフック: 注視シーン等、「ポスト処理を受けたい上書き描画」の差し込み口。
   // FXモードに依存せず、マップ描画時は常に呼ぶ（FX OFF でもシーンは出る）。
-  if (typeof globalThis.FX_PREPOST === 'function' && mapDrawn) globalThis.FX_PREPOST();
+  if (typeof globalThis.FX_PREPOST === 'function' && (mapDrawn || S.scene === 'battle')) globalThis.FX_PREPOST();
   if (!FX.on) return;
   if (FX.mode >= 3 && (mapDrawn || S.scene === 'battle')) _fxPost();
 };

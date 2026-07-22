@@ -210,7 +210,7 @@
   <div id="title" class="full">
     <h1>PERCEPTIVE WORLD</h1>
     <div class="sub">— 閉架書庫の夜 —</div>
-    <div class="sub" style="font-size:.8em;opacity:.8">探索主体シナリオ / SANチェックは1d100 / FX版（Vで切替）</div>
+    <div class="sub" style="font-size:.8em;opacity:.8">探索主体シナリオ / SANチェックは1d100 / FX版（Vで段階切替）</div>
     <div class="press">PRESS Z / TAP</div>
   </div>
   <div id="win" class="full"><h1 id="winTtl">クリア！</h1><div class="sub" id="winSub"></div><div class="press">PRESS Z / TAP</div></div>
@@ -994,7 +994,7 @@ function loop() {
 //       draw() の後段に「光・影・霧・塵・ブルーム・グレーディング」を重ねる。
 //       v3: プレイヤーのランプを遮蔽光源化し、本棚・壁・什器から動的な投影影を落とす（疑似3D）。
 //       Vキー / FXボタンで ON/OFF 切替（比較用）。
-const FX = { on: true, tune: {
+const FX = { mode: 3, get on() { return this.mode > 0; }, tune: {
   flickSpd: .04,    // ランプ明滅の速度（周期 約3秒）
   flickAmp: .025,   // ランプ明滅の振れ幅
   spotSpd:  .03,    // スポット明滅の速度
@@ -1010,6 +1010,8 @@ const FX = { on: true, tune: {
   tiltBlur: 2.0,    // チルトシフトのぼかし量(px)
   aoAlpha: .4,      // 接地AO（遮蔽物の根元の暗がり）の濃さ。0で無効
   specAlpha: .16,   // 濡れ床スペキュラ（光源下の縦ハイライト）の強さ。0で無効
+  specLenMax: 20,   // スペキュラ条の最大長(px)。光源半径に比例させず上限で抑える
+  specWMax: 2,      // スペキュラ条の幅の可変分上限(px)
 } };
 
 // --- 元関数の退避と差し替え -------------------------------------------------
@@ -1167,10 +1169,11 @@ function _wrapDraw(img, ox, oy, w, h) {           // タイル画像をスクロ
 
 // --- ワールドFX（マップ描画の直後に実行） -------------------------------------
 function _fxWorld() {
-  const T = FX.tune, L = _fxLights(), pl = L[0];
-  // 投影影マスク（プレイヤー光のみが遮蔽される）
-  _castShadows(pl.x, pl.y, pl.r);
-  // 塵: 最寄り光源からの距離で減衰、明滅
+  const T = FX.tune, L = _fxLights(), pl = L[0], M = FX.mode;
+  // 投影影マスク（プレイヤー光のみが遮蔽される）… mode>=2
+  if (M >= 2) _castShadows(pl.x, pl.y, pl.r);
+  // 塵: 最寄り光源からの距離で減衰、明滅 … mode>=3
+  if (M >= 3) {
   g.save();
   for (const d of _DUST) {
     d.x += d.vx + .05 * Math.sin(S.tick * .02 + d.ph); d.y += d.vy;
@@ -1181,6 +1184,7 @@ function _fxWorld() {
     if (a > 0.02) { g.globalAlpha = a * (.65 + .35 * Math.sin(S.tick * T.dustSpd + d.ph * 5)); g.fillStyle = '#ffe9c0'; g.fillRect(d.x | 0, d.y | 0, 1, 1); }
   }
   g.restore();
+  }
   // プレイヤー光: 単体で描いてから影マスクで削る
   _Pg.globalCompositeOperation = 'source-over';
   _Pg.clearRect(0, 0, 256, 224);
@@ -1190,11 +1194,13 @@ function _fxWorld() {
     gr.addColorStop(.6, 'rgba(255,214,150,' + (pl.core * .45) + ')');
     gr.addColorStop(1, 'rgba(255,214,150,0)');
     _Pg.fillStyle = gr; _Pg.beginPath(); _Pg.arc(pl.x, pl.y, pl.r, 0, 7); _Pg.fill();
-    _Pg.globalCompositeOperation = 'destination-out';
-    _Pg.globalAlpha = Math.max(0, Math.min(1, T.shadowLeak));
-    try { _Pg.filter = 'blur(' + T.shadowSoft + 'px)'; } catch (e) { }
-    _Pg.drawImage(_Scv, 0, 0);
-    _Pg.filter = 'none'; _Pg.globalAlpha = 1; _Pg.globalCompositeOperation = 'source-over';
+    if (M >= 2) {
+      _Pg.globalCompositeOperation = 'destination-out';
+      _Pg.globalAlpha = Math.max(0, Math.min(1, T.shadowLeak));
+      try { _Pg.filter = 'blur(' + T.shadowSoft + 'px)'; } catch (e) { }
+      _Pg.drawImage(_Scv, 0, 0);
+      _Pg.filter = 'none'; _Pg.globalAlpha = 1; _Pg.globalCompositeOperation = 'source-over';
+    }
   }
   // ライトマップ: 青い闇の環境光 ＋ 影付きプレイヤー光 ＋ その他の小光源 → 乗算
   _Lg.globalCompositeOperation = 'source-over';
@@ -1209,7 +1215,7 @@ function _fxWorld() {
     _Lg.fillStyle = gr; _Lg.beginPath(); _Lg.arc(l.x, l.y, l.r, 0, 7); _Lg.fill();
   }
   // 接地AO: 遮蔽物の直下が床なら、その上端に暗がりを敷く（静的・光源非依存）
-  if (T.aoAlpha > 0) {
+  if (M >= 2 && T.aoAlpha > 0) {
     g.save(); g.globalCompositeOperation = 'multiply';
     const ax0 = Math.floor(Math.round(S.cam.x) / TILE), ay0 = Math.floor(Math.round(S.cam.y) / TILE);
     const acx = Math.round(S.cam.x), acy = Math.round(S.cam.y);
@@ -1226,10 +1232,10 @@ function _fxWorld() {
   }
   g.save(); g.globalCompositeOperation = 'multiply'; g.drawImage(_Lcv, 0, 0); g.restore();
   // 濡れ床スペキュラ: 各光源の下に縦のハイライト条（床材の艶）
-  if (T.specAlpha > 0) {
+  if (M >= 3 && T.specAlpha > 0) {
     g.save(); g.globalCompositeOperation = 'lighter';
     for (const l of L) {
-      const len = l.r * .8, w2 = 3 + l.r * .06;
+      const len = Math.min(l.r * .3, T.specLenMax), w2 = 2 + Math.min(l.r * .03, T.specWMax);
       const gr = g.createLinearGradient(0, l.y + 6, 0, l.y + 6 + len);
       const c = l.warm ? 'rgba(255,214,150,' : 'rgba(150,190,255,';
       const a = T.specAlpha * l.core;
@@ -1242,7 +1248,7 @@ function _fxWorld() {
     g.restore();
   }
   // リムライト（乗算の後に加算 → 光を向いた面の縁だけ持ち上がる）
-  _rimLight(pl.x, pl.y, pl.r);
+  if (M >= 2) _rimLight(pl.x, pl.y, pl.r);
   // グロー: 光源コアをぼかして加算。プレイヤー影の内側は削る
   _Gg.globalCompositeOperation = 'source-over';
   _Gg.clearRect(0, 0, 256, 224);
@@ -1253,17 +1259,21 @@ function _fxWorld() {
     gr.addColorStop(0, c + (.5 * l.core) + ')'); gr.addColorStop(1, c + '0)');
     _Gg.fillStyle = gr; _Gg.beginPath(); _Gg.arc(l.x, l.y, rr, 0, 7); _Gg.fill();
   }
-  _Gg.globalCompositeOperation = 'destination-out';
-  _Gg.globalAlpha = .5; _Gg.drawImage(_Scv, 0, 0);
-  _Gg.globalAlpha = 1; _Gg.globalCompositeOperation = 'source-over';
+  if (M >= 2) {
+    _Gg.globalCompositeOperation = 'destination-out';
+    _Gg.globalAlpha = .5; _Gg.drawImage(_Scv, 0, 0);
+    _Gg.globalAlpha = 1; _Gg.globalCompositeOperation = 'source-over';
+  }
   g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = T.glowAlpha;
   try { g.filter = 'blur(3px)'; } catch (e) { }
   g.drawImage(_Gcv, 0, 0); g.filter = 'none'; g.restore();
-  // 霧: 速度の異なる2層をスクリーン合成でスクロール
+  // 霧: 速度の異なる2層をスクリーン合成でスクロール … mode>=3
+  if (M >= 3) {
   g.save(); g.globalCompositeOperation = 'screen';
   g.globalAlpha = .09; _wrapDraw(_Ncv, S.tick * .18, S.tick * .06, 256, 256);
   g.globalAlpha = .06; _wrapDraw(_Ncv, -S.tick * .10 + 80, S.tick * .03 + 40, 256, 256);
   g.restore();
+  }
 }
 
 // --- ポストプロセス（毎フレーム最終段） ----------------------------------------
@@ -1320,20 +1330,22 @@ draw = function () {
   if (!FX.on) return;
   const mapDrawn = S.scene !== 'battle' && S.scene !== 'title' && S.map;
   if (mapDrawn) _fxWorld();
-  if (mapDrawn || S.scene === 'battle') _fxPost();
+  if (FX.mode >= 3 && (mapDrawn || S.scene === 'battle')) _fxPost();
 };
 
 // --- 切替（Vキー / 画面ボタン） -----------------------------------------------
-addEventListener('keydown', e => { if ((e.key === 'v' || e.key === 'V') && !e.repeat) { FX.on = !FX.on; _fxBadge(); } });
+const _FX_LABELS = ['FX OFF', 'FX ライト', 'FX +影', 'FX 全部'];
+function _fxCycle() { FX.mode = (FX.mode + 1) % 4; _fxBadge(); }
+addEventListener('keydown', e => { if ((e.key === 'v' || e.key === 'V') && !e.repeat) _fxCycle(); });
 (function () {
   const b = document.createElement('button');
-  b.id = 'fxBtn'; b.textContent = 'FX ON';
+  b.id = 'fxBtn'; b.textContent = _FX_LABELS[FX.mode];
   b.style.cssText = 'position:absolute;right:8px;top:8px;z-index:40;font:inherit;font-size:10px;'
     + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
-  b.addEventListener('click', e => { e.stopPropagation(); FX.on = !FX.on; _fxBadge(); });
+  b.addEventListener('click', e => { e.stopPropagation(); _fxCycle(); });
   document.getElementById('screen').appendChild(b);
 })();
-function _fxBadge() { const b = document.getElementById('fxBtn'); if (b) b.textContent = FX.on ? 'FX ON' : 'FX OFF'; }
+function _fxBadge() { const b = document.getElementById('fxBtn'); if (b) b.textContent = _FX_LABELS[FX.mode]; }
 // ============================== FX層ここまで ==================================
 
 initMaps(); bindTouch(); show('title'); loop();

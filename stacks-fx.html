@@ -1040,6 +1040,8 @@ const _Rcv = _mkcv(128, 128), _Rg = _Rcv.getContext('2d');   // フィルムグ�
     // 端でも継ぎ目が出にくいようラップ複写
     if (x < 40) { _Ng.beginPath(); _Ng.arc(x + 256, y, r, 0, 7); _Ng.fill(); }
     if (y < 40) { _Ng.beginPath(); _Ng.arc(x, y + 256, r, 0, 7); _Ng.fill(); }
+    if (x > 216) { _Ng.beginPath(); _Ng.arc(x - 256, y, r, 0, 7); _Ng.fill(); }
+    if (y > 216) { _Ng.beginPath(); _Ng.arc(x, y - 256, r, 0, 7); _Ng.fill(); }
   }
 })();
 // グレイン: 一様ノイズ
@@ -1142,9 +1144,13 @@ function _fxPost() {
   const sm = sanMax(), sr = Math.max(0, Math.min(1, sm > 0 ? S.san / sm : 0));
   if (sr < .7) {
     const k = (0.7 - sr) * 2.2;
-    g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = Math.min(.14, .05 * k + .02 * Math.sin(S.tick * .06));
-    g.drawImage(cv, 1, 0); g.drawImage(cv, -1, 0);
-    g.restore();
+    // 0 以上に必ずクランプ（負値は Canvas に無視され、直前の alpha=1 で全開描画されるバグの元）
+    const a = Math.max(0, Math.min(.12, .04 * k * (.75 + .25 * Math.sin(S.tick * .05))));
+    if (a > .004) {
+      g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = a;
+      g.drawImage(cv, 1, 0); g.drawImage(cv, -1, 0);
+      g.restore();
+    }
   }
   // カラーグレーディング: 中心=暖 / 周辺=冷 のソフトライト
   g.save(); g.globalCompositeOperation = 'soft-light';

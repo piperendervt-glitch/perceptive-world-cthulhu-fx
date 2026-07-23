@@ -91,8 +91,8 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
     + 'display:none;padding:8px;';
   // 注意: ベースCSSの canvas{position:absolute;inset:0;width:100%;height:100%} を
   // インラインで打ち消す（打ち消さないと親窓が潰れ、canvasが薄片になる）
-  gw.innerHTML = '<canvas id="graphCv" width="560" height="430" '
-    + 'style="position:static;inset:auto;display:block;width:min(78vmin,560px);height:auto;image-rendering:auto"></canvas>';
+  gw.innerHTML = '<canvas id="graphCv" width="620" height="470" '
+    + 'style="position:static;inset:auto;display:block;width:min(84vmin,620px);height:auto;image-rendering:auto"></canvas>';
   document.getElementById('screen').appendChild(gb);
   document.getElementById('screen').appendChild(gw);
   let timer = null;
@@ -113,48 +113,67 @@ function _authoredKeySet() {
 function _graphDraw() {
   const cv2 = document.getElementById('graphCv'); if (!cv2) return;
   const q = cv2.getContext('2d');
-  q.fillStyle = '#0a0e1a'; q.fillRect(0, 0, 560, 430);
+  q.fillStyle = '#0a0e1a'; q.fillRect(0, 0, 620, 470);
   q.font = '11px DotGothic16, monospace';
-  // 語ノード（著述ツリーの全語 + LLMエッジで使われた語）: 左列
-  const words = [];
-  for (const id in ASSOC_TREE.spots) for (const d in (ASSOC_TREE.spots[id].words || {})) {
-    const w2 = ASSOC_TREE.spots[id].words[d]; if (!words.includes(w2)) words.push(w2);
-  }
-  for (const w2 of ASSOC.found) if (!words.includes(w2)) words.push(w2);
-  const wy = {}, x0 = 92;
-  words.forEach((w2, i) => { wy[w2] = 34 + i * 26; });
-  // 場所ノード: 右列（フロア順）
-  const spotIds = Object.keys(SPOT).sort((a, b) => (SPOT[a].map + a).localeCompare(SPOT[b].map + b));
-  const sy = {}, x1 = 470;
-  spotIds.forEach((id, i) => { sy[id] = 30 + i * 25; });
   const reso = _resonantSpots();
-  // 場所の描画
+  // --- レイアウト: フロア3列 × スポット箱（語を深度順に内包） ---
+  const COLS = { f1: 16, b1: 222, b2: 428 }, BW = 186;
+  const colY = { f1: 26, b1: 26, b2: 26 };
+  const wpos = {};                                       // 語 → {x,y}（エッジ端点）
+  const bpos = {};                                       // スポット → {x,y}（箱ヘッダ）
+  const spotIds = Object.keys(SPOT).sort((a, b) => (SPOT[a].map + a).localeCompare(SPOT[b].map + b));
   for (const id of spotIds) {
-    const y = sy[id], lv = ASSOC.lod[id] || 0;
-    if (reso.has(id)) { q.strokeStyle = 'rgba(120,170,255,.9)'; q.strokeRect(x1 - 6, y - 11, 92, 20); }
+    const mp = SPOT[id].map, bx = COLS[mp], by = colY[mp];
+    const ws = ASSOC_TREE.spots[id] ? ASSOC_TREE.spots[id].words || {} : {};
+    const depths = Object.keys(ws).map(Number).sort((a, b) => a - b);
+    const bh = 17 + depths.length * 13 + (depths.length ? 3 : 0);
+    bpos[id] = { x: bx, y: by };
+    // 箱
+    q.fillStyle = 'rgba(18,24,44,.9)'; q.fillRect(bx, by, BW, bh);
+    q.strokeStyle = reso.has(id) ? 'rgba(120,170,255,.95)' : 'rgba(70,80,120,.8)';
+    q.lineWidth = reso.has(id) ? 1.6 : 1;
+    q.strokeRect(bx + .5, by + .5, BW - 1, bh - 1);
+    // ヘッダ: 名前 + LODゲージ（●=現LOD）。金=未確認の成長
+    const lv = ASSOC.lod[id] || 0;
     q.fillStyle = ASSOC.grewUnseen[id] ? '#ffd97a' : '#cfd4e8';
-    q.fillText(SPOT[id].map + ':' + SPOT[id].name, x1, y);
-    for (let k = 0; k < 3; k++) {                          // LODゲージ ●●○
+    q.fillText(SPOT[id].name, bx + 5, by + 12);
+    for (let k = 0; k < 3; k++) {
       q.fillStyle = k < lv ? '#ffc860' : '#3a4160';
-      q.beginPath(); q.arc(x1 + 8 + k * 9, y + 7, 3, 0, 7); q.fill();
+      q.beginPath(); q.arc(bx + BW - 34 + k * 10, by + 8, 3, 0, 7); q.fill();
     }
+    // 内包語: 深度バッジ付き。取得可能水面 = 深度 <= 1+LOD
+    depths.forEach((d, i) => {
+      const wname = ws[d], y = by + 25 + i * 13;
+      const reachable = d <= 1 + lv, found = ASSOC.found.includes(wname);
+      wpos[wname] = { x: bx + 10, y };
+      q.fillStyle = found ? '#ffe8a0' : (reachable ? '#aeb6d6' : '#4a5170');
+      const badge = ['', '①', '②', '③', '④'][d] || d;
+      q.fillText((ASSOC.focusWord === wname ? '◎' : '') + badge + wname
+        + (found ? ' ✓' : (reachable ? '' : ' …')), bx + 10, y);
+    });
+    colY[mp] += bh + 8;
   }
-  // エッジの描画（著述＋LLM生成）
+  // --- エッジ: 語×語 → 結節点 → 対象箱ヘッダへ矢印 ---
   const drawEdge = (a, b, target, state, llm) => {
-    if (wy[a] == null || wy[b] == null || sy[target] == null) return;
-    const jx = 265, jy = (wy[a] + wy[b]) / 2;
+    const pa = wpos[a], pb = wpos[b], pt = bpos[target];
+    if (!pa || !pb || !pt) return;
+    const jx = (pa.x + pb.x) / 2 + 46, jy = (pa.y + pb.y) / 2 - 4;
     const col = llm ? (state === 'fired' ? 'rgba(200,140,255,.95)' : 'rgba(200,140,255,.4)')
-      : state === 'fired' ? 'rgba(255,200,110,.95)'
+      : state === 'fired' ? 'rgba(255,200,110,.9)'
       : state === 'ready' ? 'rgba(255,240,180,' + (.5 + .4 * Math.sin(S.tick * .1)).toFixed(2) + ')'
-      : 'rgba(120,130,160,.3)';
+      : 'rgba(120,130,160,.28)';
     q.strokeStyle = col; q.lineWidth = state === 'fired' ? 1.6 : 1;
     q.setLineDash(state === 'idle' ? [3, 3] : []);
-    q.beginPath(); q.moveTo(x0 + 66, wy[a] - 4); q.lineTo(jx, jy); q.moveTo(x0 + 66, wy[b] - 4); q.lineTo(jx, jy); q.stroke();
-    q.beginPath(); q.moveTo(jx, jy); q.lineTo(x1 - 10, sy[target] - 4); q.stroke();
-    q.setLineDash([]);
-    q.fillStyle = col; q.beginPath(); q.arc(jx, jy, 2.5, 0, 7); q.fill();
-    q.beginPath();                                          // 矢印
-    q.moveTo(x1 - 10, sy[target] - 4); q.lineTo(x1 - 16, sy[target] - 8); q.lineTo(x1 - 16, sy[target]); q.closePath(); q.fill();
+    q.beginPath();
+    q.moveTo(pa.x + 62, pa.y - 4); q.lineTo(jx, jy);
+    q.moveTo(pb.x + 62, pb.y - 4); q.lineTo(jx, jy);
+    q.lineTo(pt.x + (pt.x > jx ? -2 : BW + 2), pt.y + 8);
+    q.stroke(); q.setLineDash([]);
+    q.fillStyle = col;
+    q.beginPath(); q.arc(jx, jy, 2.5, 0, 7); q.fill();
+    const ax = pt.x + (pt.x > jx ? -2 : BW + 2), dir = pt.x > jx ? 1 : -1;
+    q.beginPath(); q.moveTo(ax, pt.y + 8);
+    q.lineTo(ax - 7 * dir, pt.y + 4); q.lineTo(ax - 7 * dir, pt.y + 12); q.closePath(); q.fill();
   };
   for (const [a, b, target] of ASSOC_TREE.edges) {
     const state = _edgeFired(a, b) ? 'fired'
@@ -162,32 +181,23 @@ function _graphDraw() {
     drawEdge(a, b, target, state, false);
   }
   const authored = _authoredKeySet();
-  for (const k of ASSOC.fired) {                            // LLM生成エッジ（著述外）
+  for (const k of ASSOC.fired) {
     if (authored.has(k)) continue;
     const [a, b] = k.split('|');
     const rec = ASSOC.devLog.find(e => e.a === a && e.b === b && e.ok);
-    drawEdge(a, b, rec ? rec.target : spotIds[0], 'fired', true);
+    if (rec) drawEdge(a, b, rec.target, 'fired', true);
   }
-  // 語の描画（エッジの上に重ねて可読性を確保）
-  for (const w2 of words) {
-    const y = wy[w2], found = ASSOC.found.includes(w2);
-    q.fillStyle = 'rgba(10,14,26,.8)'; q.fillRect(x0 - 4, y - 11, 74, 15);
-    if (ASSOC.focusWord === w2) { q.strokeStyle = '#ffd97a'; q.strokeRect(x0 - 4, y - 11, 74, 15); }
-    q.fillStyle = found ? '#ffe8a0' : '#5a637f';
-    q.fillText((ASSOC.focusWord === w2 ? '◎' : '') + w2, x0, y);
-  }
-  // 判定ログ（下段・直近5件）
-  q.fillStyle = '#8a93b8'; q.fillText('判定ログ（新しい順）:', 12, 348);
-  const recent = ASSOC.devLog.slice(-5).reverse();
-  recent.forEach((e, i) => {
+  // --- 判定ログ（直近5件） ---
+  q.fillStyle = '#8a93b8'; q.fillText('判定ログ（新しい順）:', 12, 384);
+  ASSOC.devLog.slice(-5).reverse().forEach((e, i) => {
     q.fillStyle = e.ok ? (e.src === 'llm' ? '#c88cff' : '#ffc860') : '#e07070';
     const txt = e.ok ? `[${e.src}] ${e.a}×${e.b} → ${SPOT[e.target] ? SPOT[e.target].name : e.target}`
       : `[${e.src}] 却下: ${e.reason}` + (e.a ? ` (${e.a}×${e.b}→${e.target})` : '');
-    q.fillText(txt.slice(0, 62), 12, 364 + i * 13);
+    q.fillText(txt.slice(0, 70), 12, 400 + i * 13);
   });
-  // 凡例
   q.fillStyle = '#6a7390';
-  q.fillText('金=著述発火 紫=LLM生成 明滅=発火可能 破線=未成立 青枠=共鳴 ●=LOD', 12, 424);
+  q.fillText('箱=場所(●=LOD) 語:金✓=発見済 白=取得可能圏 暗…=まだ届かない深さ', 12, 452);
+  q.fillText('線: 金=著述発火 紫=LLM生成 明滅=発火可能 破線=未成立 青枠=共鳴 ◎=焦点語', 12, 464);
 }
 
 // --- 発見語オーバーレイ: 全リスト表示・焦点語の選択・セーブ/ロード -------------

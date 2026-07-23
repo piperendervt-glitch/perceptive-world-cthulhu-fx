@@ -1466,7 +1466,8 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   ov.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;'
     + 'display:none;min-width:56%;max-width:82%;max-height:70%;overflow:auto;padding:10px 14px;'
     + 'font-size:clamp(10px,2.6vmin,14px);';
-  ov.innerHTML = '<div style="color:#ffd97a;margin-bottom:6px">発見語 — タップで焦点語を切替</div>'
+  ov.innerHTML = '<div style="color:#ffd97a;margin-bottom:2px">発見語 — タップで焦点語◎を切替</div>'
+    + '<div style="color:#9ab;font-size:.85em;margin-bottom:6px">焦点語に関係する場所は青く共鳴し、連想はその語から優先して結ばれる</div>'
     + '<div id="wordsAll" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
     + '<button id="assocSaveBtn" class="zb" style="position:static">セーブ(書出)</button>'
@@ -1498,6 +1499,7 @@ function _wordsOverlayOpen() {
     b.addEventListener('click', e => {
       e.stopPropagation();
       ASSOC.focusWord = (ASSOC.focusWord === w) ? null : w;
+      if (ASSOC.focusWord) { ASSOC.note = '「' + w + '」を心に留めた——関係のある場所が応える'; ASSOC.noteT = S.tick; }
       _wordsOverlayOpen(); _assocUI();
     });
     box.appendChild(b);
@@ -1630,6 +1632,31 @@ addEventListener('keydown', e => {
   if (e.key === '+' || e.key === ';') _zoomIn();
   if (e.key === '-') _zoomOut();
 });
+
+// --- 共鳴: 焦点語と関係のある場所を算出 ----------------------------------------
+// 未発火エッジのうち焦点語を含むものについて:
+//   両語発見済み → 対象スポット（まさに結ばれようとしている場所）
+//   相方が未発見 → その語が眠るスポット（次に探しに行くべき場所）
+function _wordSpot(word) {
+  for (const id in ASSOC_TREE.spots) {
+    const ws = ASSOC_TREE.spots[id].words || {};
+    for (const d in ws) if (ws[d] === word) return id;
+  }
+  return null;
+}
+function _resonantSpots() {
+  const out = new Set();
+  const fw = ASSOC.focusWord;
+  if (!fw) return out;
+  for (const [a, b, target] of ASSOC_TREE.edges) {
+    if (ASSOC.fired.has(a + '|' + b)) continue;
+    if (a !== fw && b !== fw) continue;
+    const other = a === fw ? b : a;
+    if (ASSOC.found.includes(other)) out.add(target);
+    else { const sp = _wordSpot(other); if (sp) out.add(sp); }
+  }
+  return out;
+}
 
 // --- 疑似バッチ（30秒周期の共起判定） ------------------------------------------
 function _assocBatch() {
@@ -1882,23 +1909,37 @@ globalThis.FX_PREPOST = function () {
       for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(id); if (x >= 0) ASSOC.ripples.push({ mapKey: S.mapKey, tx: x, ty: y, t0: now + 50 }); }
     }
   }
-  // 未確認の成長: 視界内の該当スポットに脈動リングを重ねる（ズームするまで続く恒久サイン）
+  // 未確認の成長（金の脈動）と 焦点語の共鳴（冷色の淡い応答）を視界内スポットへ重ねる
   if (!inBattle && ASSOC.depth === 0 && S.map) {
+    const reso = _resonantSpots();
     const cx0 = Math.round(S.cam.x), cy0 = Math.round(S.cam.y);
     const x00 = Math.floor(cx0 / TILE), y00 = Math.floor(cy0 / TILE);
     for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
       const tx = x00 + i, ty = y00 + j;
       if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
       const t = S.map.m[ty][tx];
-      if (!ASSOC.grewUnseen[t] || !SPOT[t] || SPOT[t].map !== S.mapKey) continue;
+      if (!SPOT[t] || SPOT[t].map !== S.mapKey) continue;
       const sx = tx * TILE - cx0 + 8, sy = ty * TILE - cy0 + 8;
-      const ph = Math.sin(now * .055 + tx);
-      g.save(); g.globalCompositeOperation = 'lighter';
-      g.strokeStyle = 'rgba(255,220,150,' + (.2 + .1 * ph).toFixed(3) + ')';
-      g.lineWidth = 1; g.beginPath(); g.arc(sx, sy, 9.5 + 3.5 * ph, 0, 7); g.stroke();
-      g.fillStyle = 'rgba(255,236,190,' + (.5 + .3 * ph).toFixed(3) + ')';
-      g.fillRect(sx - 1, sy - 9 - ((now >> 4) % 3), 1, 1);
-      g.restore();
+      if (ASSOC.grewUnseen[t]) {
+        const ph = Math.sin(now * .055 + tx);
+        g.save(); g.globalCompositeOperation = 'lighter';
+        g.strokeStyle = 'rgba(255,220,150,' + (.2 + .1 * ph).toFixed(3) + ')';
+        g.lineWidth = 1; g.beginPath(); g.arc(sx, sy, 9.5 + 3.5 * ph, 0, 7); g.stroke();
+        g.fillStyle = 'rgba(255,236,190,' + (.5 + .3 * ph).toFixed(3) + ')';
+        g.fillRect(sx - 1, sy - 9 - ((now >> 4) % 3), 1, 1);
+        g.restore();
+      }
+      if (reso.has(t)) {                       // 共鳴: 焦点語への応答（ゆっくり・冷たく・控えめ）
+        const ph2 = Math.sin(now * .03 + ty * 1.3);
+        g.save(); g.globalCompositeOperation = 'lighter';
+        g.strokeStyle = 'rgba(150,190,255,' + (.11 + .07 * ph2).toFixed(3) + ')';
+        g.lineWidth = 1; g.beginPath(); g.arc(sx, sy, 12 + 2.5 * ph2, 0, 7); g.stroke();
+        const gr2 = g.createRadialGradient(sx, sy, 2, sx, sy, 14);
+        gr2.addColorStop(0, 'rgba(150,190,255,' + (.08 + .04 * ph2).toFixed(3) + ')');
+        gr2.addColorStop(1, 'rgba(150,190,255,0)');
+        g.fillStyle = gr2; g.beginPath(); g.arc(sx, sy, 14, 0, 7); g.fill();
+        g.restore();
+      }
     }
   }
   const mapName = ASSOC_MAP_NAMES[S.mapKey];

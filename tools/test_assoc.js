@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},save:_assocSaveData,load:_assocImport,openWords:_wordsOverlayOpen,"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},save:_assocSaveData,load:_assocImport,openWords:_wordsOverlayOpen,reso:_resonantSpots,"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -47,6 +47,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   T.setPos(s2x, s2y + 1); await sleep(200);
   T.zin(); await sleep(400); T.zout(); await sleep(300);
   chk('2語目「禁帯出」を発見', A.found.includes('禁帯出'));
+  // 共鳴: 焦点語「古語」→ e1両語済(→対象'8')・e2相方「深夜の署名」未発見(→その在処'5')が応える
+  A.focusWord = '古語';
+  const rs2 = T.reso();
+  chk('共鳴が「結ばれる対象」を指す', rs2.has('8'), [...rs2].join(','));
+  chk('共鳴が「相方の眠る場所」を指す', rs2.has('5'), [...rs2].join(','));
+  A.focusWord = null;
+  chk('焦点解除で共鳴は消える', T.reso().size === 0);
   const lodBefore = A.lod['8'];
   T.batch(); await sleep(100);
   chk('バッチでエッジ発火 → 施錠書棚(8)のLOD+1', A.lod['8'] === lodBefore + 1, `${lodBefore}→${A.lod['8']}`);

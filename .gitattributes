@@ -14,3 +14,12 @@ tools/engine.js      text eol=lf
 tools/template.html  text eol=lf
 tools/build_scenario.py text eol=lf
 design/scenario-*.yaml  text eol=lf
+
+# FXビルド成果物・ツール群も LF 固定。
+# pre-push フックのビルド再現性検査（build_fx.py all の差分ゼロ）と
+# tools/*.sh のシェル実行が、Windows の CRLF 変換で壊れないようにする。
+*-fx.html        text eol=lf
+stacks-assoc.html text eol=lf
+tools/*.sh       text eol=lf
+tools/*.js       text eol=lf
+tools/*.py       text eol=lf

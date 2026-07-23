@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},save:_assocSaveData,load:_assocImport,openWords:_wordsOverlayOpen,reso:_resonantSpots,"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,reachCheck:_treeReachability,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},save:_assocSaveData,load:_assocImport,openWords:_wordsOverlayOpen,reso:_resonantSpots,"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -278,6 +278,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'g' }));
   await sleep(150);
   chk('Gキーでグラフが閉じる', w.document.getElementById('graphWin').style.display === 'none');
+  // === 著述ツリーの到達可能性（コンテンツ契約の機械検査） ===
+  const rc = T.reachCheck(T.TREE);
+  chk('著述ツリーの全語がLLMなしで到達可能', rc.unreachable.length === 0, '到達不能: ' + (rc.unreachable.join(',') || 'なし'));
+  // 検出力の検証（テストのテスト）: 到達経路のエッジを1本抜くと「真名の断片」が到達不能と判定される
+  const crippled = { spots: T.TREE.spots, edges: T.TREE.edges.filter(e2 => !(e2[0] === '欠けた一句' && e2[1] === 'увは 読めない')) };
+  const rc2 = T.reachCheck(crippled);
+  chk('チェッカは循環依存による到達不能を検出できる', rc2.unreachable.includes('真名の断片'), rc2.unreachable.join(','));
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

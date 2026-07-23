@@ -46,6 +46,7 @@ const ASSOC_TREE = {
     ['古語', '深夜の署名', '3', '書見台に残る湿りが、ただの水ではない気がしてくる。'],
     ['潮の匂い', '写本の題', '9', '地下の石扉——刻印の意味が、少し輪郭を持ち始めた。'],
     ['欠けた一句', '写本の題', '7', '破れた頁の欠落が、写本の題と噛み合う。'],
+    ['欠けた一句', 'увは 読めない', '9', '欠けた一句が、読めない刻印の欠落とぴたりと重なった。'],
     ['封じの一句', '真名の断片', '9', 'B2の空気が変わった。石扉が、こちらを覚えた。'],
   ],
 };
@@ -105,6 +106,28 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   gb.addEventListener('click', e => { e.stopPropagation(); toggle(); });
   addEventListener('keydown', e => { if ((e.key === 'g' || e.key === 'G') && !e.repeat) toggle(); });
 })();
+// 到達可能性チェッカ: 著述ツリーのみで（LLMなしで）各語が取得可能かを固定点計算する。
+// 「取得に自分自身が要る」等の循環・孤立をコンテンツバグとして検出する（Demo 3 著述検証層の原型）
+function _treeReachability(tree) {
+  const lod = {}; for (const id in tree.spots) lod[id] = 0;
+  const wordAt = [];
+  for (const id in tree.spots) { const ws = tree.spots[id].words || {}; for (const d in ws) wordAt.push({ w: ws[d], spot: id, d: +d }); }
+  const words = new Set(), firedK = new Set();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const e of wordAt) if (!words.has(e.w) && e.d <= 1 + (lod[e.spot] || 0)) { words.add(e.w); changed = true; }
+    for (const [a, b, t] of tree.edges) {
+      const k = a + '|' + b;
+      if (firedK.has(k)) continue;
+      if (!words.has(a) || !words.has(b)) continue;
+      firedK.add(k); lod[t] = Math.min(3, (lod[t] || 0) + 1); changed = true;
+    }
+  }
+  const all = wordAt.map(e => e.w);
+  return { reachable: words, unreachable: all.filter(w2 => !words.has(w2)), lod };
+}
+
 function _authoredKeySet() {
   const s = new Set();
   for (const [a, b] of ASSOC_TREE.edges) { s.add(a + '|' + b); s.add(b + '|' + a); }
@@ -116,6 +139,7 @@ function _graphDraw() {
   q.fillStyle = '#0a0e1a'; q.fillRect(0, 0, 620, 470);
   q.font = '11px DotGothic16, monospace';
   const reso = _resonantSpots();
+  const unreach = new Set(_treeReachability(ASSOC_TREE).unreachable);
   // --- レイアウト: フロア3列 × スポット箱（語を深度順に内包） ---
   const COLS = { f1: 16, b1: 222, b2: 428 }, BW = 186;
   const colY = { f1: 26, b1: 26, b2: 26 };
@@ -146,10 +170,11 @@ function _graphDraw() {
       const wname = ws[d], y = by + 25 + i * 13;
       const reachable = d <= 1 + lv, found = ASSOC.found.includes(wname);
       wpos[wname] = { x: bx + 10, y };
-      q.fillStyle = found ? '#ffe8a0' : (reachable ? '#aeb6d6' : '#4a5170');
+      const dead = unreach.has(wname);
+      q.fillStyle = dead ? '#e06868' : (found ? '#ffe8a0' : (reachable ? '#aeb6d6' : '#4a5170'));
       const badge = ['', '①', '②', '③', '④'][d] || d;
       q.fillText((ASSOC.focusWord === wname ? '◎' : '') + badge + wname
-        + (found ? ' ✓' : (reachable ? '' : ' …')), bx + 10, y);
+        + (dead ? ' ✖' : (found ? ' ✓' : (reachable ? '' : ' …'))), bx + 10, y);
     });
     colY[mp] += bh + 8;
   }
@@ -196,7 +221,7 @@ function _graphDraw() {
     q.fillText(txt.slice(0, 70), 12, 400 + i * 13);
   });
   q.fillStyle = '#6a7390';
-  q.fillText('箱=場所(●=LOD) 語:金✓=発見済 白=取得可能圏 暗…=まだ届かない深さ', 12, 452);
+  q.fillText('箱=場所(●=LOD) 語:金✓=発見済 白=取得可能圏 暗…=まだ届かない 赤✖=著述ツリーで到達不能(要修正)', 12, 452);
   q.fillText('線: 金=著述発火 紫=LLM生成 明滅=発火可能 破線=未成立 青枠=共鳴 ◎=焦点語', 12, 464);
 }
 

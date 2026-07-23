@@ -17,6 +17,7 @@ w.addEventListener('error', e => { pageErrors++; console.error('PAGE ERROR:', e.
 const log = []; let fails = 0;
 const chk = (n, c, note) => { log.push((c ? 'PASS ' : 'FAIL ') + n + (note ? `  [${note}]` : '')); if (!c) { fails++; process.exitCode = 1; } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(60); } return fn(); };
 (async () => {
   await sleep(1200);
   const T = w.__T, S = T.S, A = T.ASSOC;
@@ -30,9 +31,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const findSpot = id => { const m = S.map.m; for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(id); if (x >= 0) return [x, y]; } return null; };
   const [s1x, s1y] = findSpot('1');
   T.setPos(s1x, s1y + 1); await sleep(200);
-  await sleep(300);
-  chk('隣接時にしょうてん窓へスポット名が出る', w.document.getElementById('zlvlN').textContent === '司書の机',
-    w.document.getElementById('zlvlN').textContent);
+  // UI更新は16tick毎のため、遅いrAFでは固定待ちがflakeする → 条件ポーリング
+  const nameShown = await until(() => w.document.getElementById('zlvlN').textContent === '司書の机');
+  chk('隣接時にしょうてん窓へスポット名が出る', nameShown, w.document.getElementById('zlvlN').textContent);
   T.zin(); await sleep(600);
   chk('注視深度1で「古語」を発見', A.found.includes('古語'), A.found.join(','));
   chk('ズーム倍率が上がっている', A.zoom > 1.5, A.zoom.toFixed(2));

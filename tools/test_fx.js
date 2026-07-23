@@ -20,7 +20,8 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 if (!html.includes(ANCHOR)) { console.error('anchor not found in ' + target); process.exit(1); }
 html = html.replace(ANCHOR, ANCHOR +
-  "\nwindow.__T={get S(){return S;},get FX(){return FX;},onKey};");
+  "\nwindow.__T={get S(){return S;},get FX(){return FX;},onKey,"
+  + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -66,9 +67,8 @@ const lum = (ctx, x, y, ww, hh) => {
   chk('Bキーで tiltOn が反転', FX.tune.tiltOn === t0);
 
   // ---- 位置合わせ: 書架列の直下 (4,5) へ ----
-  T.onKey('up', true); await sleep(1400); T.onKey('up', false);
-  T.onKey('left', true); await sleep(900); T.onKey('left', false);
-  await sleep(400);
+  // タイマー依存の歩行は着地位置がぶれてプローブがずれる（flake要因）ためテレポートで固定
+  T.setPos(4, 5); await sleep(300);
   const ctx = w.document.getElementById('cv').getContext('2d');
   const cx = () => Math.round(S.cam.x), cy = () => Math.round(S.cam.y);
   const scr = (tx, ty) => [tx * 16 - cx() + 8, ty * 16 - cy() + 8];

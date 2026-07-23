@@ -18,6 +18,7 @@ const ASSOC = {
   //   HUD(DOM,上端) / 名札 y4-26 / 通知 y36-52 / シーン本体 / 刻印語 y168-190 / 発見語(DOM,下端)
   ui: { nameY: 16, noteY: 40, wordY: 168 },
   lastMapKey: '', mapBannerT: -9999,
+  grewUnseen: {},                             // LODが上がったがまだ覗いていないスポット
 };
 const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' };
 
@@ -112,6 +113,7 @@ function _zoomIn() {
     else { ASSOC.fx = s.x; ASSOC.fy = s.y; }
   }
   ASSOC.depth++;
+  delete ASSOC.grewUnseen[ASSOC.focus];       // 覗いた時点で「未確認の成長」は鎮まる
   ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 7;
   // 語の発見（この深度に語があり未発見なら。敵にはない）
   const w = ASSOC.focus === '@foe' ? null : ((ASSOC_TREE.spots[ASSOC.focus] || {}).words || {})[ASSOC.depth];
@@ -148,6 +150,7 @@ function _assocBatch() {
     if (!ASSOC.found.includes(a) || !ASSOC.found.includes(b)) continue;
     ASSOC.fired.add(key);
     ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
+    ASSOC.grewUnseen[target] = true;
     ASSOC.notePair = '「' + a + '」×「' + b + '」';
     // 対象スポットの位置を全マップから探して波紋を登録
     for (const [mk, rowsName] of [['f1', 'F1'], ['b1', 'B1'], ['b2', 'B2']]) {
@@ -376,6 +379,31 @@ globalThis.FX_PREPOST = function () {
   if (!inBattle && S.mapKey !== ASSOC.lastMapKey) {
     if (ASSOC.lastMapKey) ASSOC.mapBannerT = now;   // 初回ロードはバナー抑制
     ASSOC.lastMapKey = S.mapKey;
+    // このフロアに「未確認の成長」があれば、入場の一拍後に波紋の残響を流す
+    for (const id in ASSOC.grewUnseen) {
+      if (!SPOT[id] || SPOT[id].map !== S.mapKey) continue;
+      const m = S.map.m;
+      for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(id); if (x >= 0) ASSOC.ripples.push({ mapKey: S.mapKey, tx: x, ty: y, t0: now + 50 }); }
+    }
+  }
+  // 未確認の成長: 視界内の該当スポットに脈動リングを重ねる（ズームするまで続く恒久サイン）
+  if (!inBattle && ASSOC.depth === 0 && S.map) {
+    const cx0 = Math.round(S.cam.x), cy0 = Math.round(S.cam.y);
+    const x00 = Math.floor(cx0 / TILE), y00 = Math.floor(cy0 / TILE);
+    for (let j = -1; j <= VH + 1; j++) for (let i = -1; i <= VW + 1; i++) {
+      const tx = x00 + i, ty = y00 + j;
+      if (tx < 0 || ty < 0 || tx >= S.map.W || ty >= S.map.H) continue;
+      const t = S.map.m[ty][tx];
+      if (!ASSOC.grewUnseen[t] || !SPOT[t] || SPOT[t].map !== S.mapKey) continue;
+      const sx = tx * TILE - cx0 + 8, sy = ty * TILE - cy0 + 8;
+      const ph = Math.sin(now * .055 + tx);
+      g.save(); g.globalCompositeOperation = 'lighter';
+      g.strokeStyle = 'rgba(255,220,150,' + (.2 + .1 * ph).toFixed(3) + ')';
+      g.lineWidth = 1; g.beginPath(); g.arc(sx, sy, 9.5 + 3.5 * ph, 0, 7); g.stroke();
+      g.fillStyle = 'rgba(255,236,190,' + (.5 + .3 * ph).toFixed(3) + ')';
+      g.fillRect(sx - 1, sy - 9 - ((now >> 4) % 3), 1, 1);
+      g.restore();
+    }
   }
   const mapName = ASSOC_MAP_NAMES[S.mapKey];
   if (!inBattle && mapName && ASSOC.depth === 0) {
@@ -398,8 +426,10 @@ globalThis.FX_PREPOST = function () {
   ASSOC.ripples = ASSOC.ripples.filter(r => now - r.t0 < 150);
   if (!inBattle) for (const r of ASSOC.ripples) {
     if (r.mapKey !== S.mapKey) continue;
+    const t = (now - r.t0) / 150;
+    if (t < 0) continue;                        // 予約された残響はまだ鳴らない
     const sx = r.tx * TILE - Math.round(S.cam.x) + 8, sy = r.ty * TILE - Math.round(S.cam.y) + 8;
-    const t = (now - r.t0) / 150, rad = 6 + t * 90;
+    const rad = 6 + t * 90;
     g.save(); g.globalCompositeOperation = 'lighter';
     g.strokeStyle = 'rgba(255,220,150,' + (0.5 * (1 - t)).toFixed(3) + ')';
     g.lineWidth = 2; g.beginPath(); g.arc(sx, sy, rad, 0, 7); g.stroke();

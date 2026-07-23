@@ -53,6 +53,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('波紋が登録される', A.ripples.length > 0, A.ripples.length + '件');
   chk('通知文が出る', A.note.length > 0, A.note);
   chk('通知に因果の語ペアが併記される', A.notePair === '「古語」×「禁帯出」', A.notePair);
+  // 未確認の成長: 発火した対象('8')にフラグが立つ
+  chk('発火対象に「未確認の成長」フラグ', A.grewUnseen['8'] === true);
+  // ズームで既読化: フラグ付きスポットを覗くと鎮まる
+  A.grewUnseen['1'] = true;
+  T.setPos(s1x, s1y + 1); await sleep(200);
+  T.zin(); await sleep(300);
+  chk('覗くとフラグが消える', !A.grewUnseen['1']);
+  T.zout(); await sleep(300);
+  // マップ入場の残響: フラグ付きスポットのあるフロアに入ると波紋が予約される
+  A.grewUnseen['3'] = true;
+  const nR = A.ripples.length;
+  A.lastMapKey = '__test__'; await sleep(400);
+  const echo = A.ripples.slice(nR).find(r => r.mapKey === 'f1');
+  chk('入場時に残響波紋が予約される', !!echo, echo ? `(${echo.tx},${echo.ty})` : 'なし');
+  delete A.grewUnseen['3']; A.ripples.length = 0;
   // 同じエッジは再発火しない
   T.batch(); await sleep(50);
   chk('同一エッジは再発火しない', A.lod['8'] === lodBefore + 1);

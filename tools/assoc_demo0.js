@@ -89,7 +89,10 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   gw.id = 'graphWin'; gw.className = 'win';
   gw.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:31;'
     + 'display:none;padding:8px;';
-  gw.innerHTML = '<canvas id="graphCv" width="560" height="430" style="display:block;width:min(78vmin,560px);image-rendering:auto"></canvas>';
+  // 注意: ベースCSSの canvas{position:absolute;inset:0;width:100%;height:100%} を
+  // インラインで打ち消す（打ち消さないと親窓が潰れ、canvasが薄片になる）
+  gw.innerHTML = '<canvas id="graphCv" width="560" height="430" '
+    + 'style="position:static;inset:auto;display:block;width:min(78vmin,560px);height:auto;image-rendering:auto"></canvas>';
   document.getElementById('screen').appendChild(gb);
   document.getElementById('screen').appendChild(gw);
   let timer = null;

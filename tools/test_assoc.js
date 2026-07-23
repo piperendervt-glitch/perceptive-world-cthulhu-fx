@@ -8,7 +8,7 @@ const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},onKey,"
-  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},"
+  + "zin:_zoomIn,zout:_zoomOut,batch:_assocBatch,get cards(){return _cardCache;},mkCard:_makeScene,get FX(){return FX;},get dof(){return globalThis.FX_DOF_OVERRIDE;},epx:_epx,startB:(n)=>startBattle(n),get B(){return typeof B!=='undefined'?B:null;},save:_assocSaveData,load:_assocImport,openWords:_wordsOverlayOpen,"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
 const w = dom.window;
@@ -178,6 +178,44 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   S.scene = 'map'; await sleep(500);
   chk('戦闘外へ出るとズーム自動リセット', T.ASSOC.depth === 0 && T.ASSOC.focus === null);
   chk('敵名DOMの表示が復元される', w.document.getElementById('foes').style.visibility === '');
+  // === Demo 1: 焦点語・全リスト・セーブ/ロード ===
+  // 焦点語の優先発火: 発火可能エッジを2本用意し、焦点語を含む方が先に発火する
+  for (const w2 of ['深夜の署名', '欠けた一句', '写本の題']) if (!A.found.includes(w2)) A.found.push(w2);
+  // 発火可能: e2[古語×署名→3](焦点なし) / e3[潮の匂い×写本の題→9](焦点あり・リスト先頭側) /
+  // e4[欠けた一句×写本の題→7](焦点あり)。焦点語「写本の題」→ 既定順のe2を差し置いて e3 が先に発火するはず
+  A.focusWord = '写本の題';
+  const lod9 = A.lod['9'] || 0, lod3b = A.lod['3'] || 0;
+  T.batch(); await sleep(100);
+  chk('焦点語を含むエッジが優先発火する', (A.lod['9'] || 0) === lod9 + 1 && (A.lod['3'] || 0) === lod3b,
+    `9:${lod9}->${A.lod['9']} 3:${lod3b}->${A.lod['3']}`);
+  A.focusWord = null;
+  T.batch(); await sleep(100);
+  chk('焦点解除後は残りが既定順で発火', (A.lod['3'] || 0) === lod3b + 1);
+  // オーバーレイ: 開いて語をタップ→焦点語が切り替わる
+  T.openWords(); await sleep(100);
+  chk('発見語オーバーレイが開く', w.document.getElementById('wordsOverlay').style.display === 'block');
+  const btn = [...w.document.querySelectorAll('#wordsAll button')].find(b2 => b2.textContent.includes('古語'));
+  btn.click(); await sleep(100);
+  chk('語タップで焦点語が設定される', A.focusWord === '古語');
+  btn2 = [...w.document.querySelectorAll('#wordsAll button')].find(b2 => b2.textContent.includes('古語'));
+  chk('焦点語に◎が付く', btn2.textContent.startsWith('◎'));
+  btn2.click(); await sleep(100);
+  chk('再タップで焦点解除', A.focusWord === null);
+  w.document.getElementById('wordsClose').click();
+  // セーブ/ロード往復: 状態を書き出し→改変→読み込みで復元
+  A.focusWord = '潮の匂い';
+  const snap = T.save();
+  const foundN = A.found.length, lodSnap = JSON.stringify(A.lod);
+  const px2 = S.player.x, py2 = S.player.y, mk2 = S.mapKey, san2 = S.san;
+  // 改変
+  A.found.length = 0; A.focusWord = null; A.lod['8'] = 0; S.san = 1; T.setPos(1, 1);
+  await sleep(100);
+  T.load(snap); await sleep(300);
+  chk('ロードで発見語が復元', A.found.length === foundN, `${A.found.length}/${foundN}`);
+  chk('ロードでLODが復元', JSON.stringify(A.lod) === lodSnap);
+  chk('ロードで焦点語が復元', A.focusWord === '潮の匂い');
+  chk('ロードで位置・SANが復元', S.player.x === px2 && S.player.y === py2 && S.mapKey === mk2 && S.san === san2,
+    `pos(${S.player.x},${S.player.y}) san${S.san}`);
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

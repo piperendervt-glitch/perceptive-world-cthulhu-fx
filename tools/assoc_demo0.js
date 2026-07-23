@@ -19,6 +19,7 @@ const ASSOC = {
   ui: { nameY: 16, noteY: 40, wordY: 168 },
   lastMapKey: '', mapBannerT: -9999,
   grewUnseen: {},                             // LODが上がったがまだ覗いていないスポット
+  focusWord: null,                            // 焦点語: いま追いかけている語（バッチが優先する）
 };
 const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' };
 
@@ -61,6 +62,96 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   panel.innerHTML = '<span style="color:#ffd97a">発見語</span> <span id="wordsList">—</span>';
   document.getElementById('screen').appendChild(panel);
 })();
+// --- 発見語オーバーレイ: 全リスト表示・焦点語の選択・セーブ/ロード -------------
+(function () {
+  const ov = document.createElement('div');
+  ov.id = 'wordsOverlay'; ov.className = 'win';
+  ov.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;'
+    + 'display:none;min-width:56%;max-width:82%;max-height:70%;overflow:auto;padding:10px 14px;'
+    + 'font-size:clamp(10px,2.6vmin,14px);';
+  ov.innerHTML = '<div style="color:#ffd97a;margin-bottom:6px">発見語 — タップで焦点語を切替</div>'
+    + '<div id="wordsAll" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    + '<button id="assocSaveBtn" class="zb" style="position:static">セーブ(書出)</button>'
+    + '<button id="assocLoadBtn" class="zb" style="position:static">ロード(読込)</button>'
+    + '<button id="wordsClose" class="zb" style="position:static">閉じる</button></div>'
+    + '<input id="assocLoadFile" type="file" accept=".json,application/json" style="display:none">';
+  document.getElementById('screen').appendChild(ov);
+  document.getElementById('wordsClose').addEventListener('click', e => { e.stopPropagation(); ov.style.display = 'none'; });
+  document.getElementById('wordsPanel').style.cursor = 'pointer';
+  document.getElementById('wordsPanel').addEventListener('click', e => { e.stopPropagation(); _wordsOverlayOpen(); });
+  document.getElementById('assocSaveBtn').addEventListener('click', e => { e.stopPropagation(); _assocExport(); });
+  document.getElementById('assocLoadBtn').addEventListener('click', e => { e.stopPropagation(); document.getElementById('assocLoadFile').click(); });
+  document.getElementById('assocLoadFile').addEventListener('change', ev => {
+    const f = ev.target.files && ev.target.files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { try { _assocImport(String(rd.result)); ov.style.display = 'none'; } catch (err) { ASSOC.note = 'ロード失敗: 形式が不正'; ASSOC.noteT = S.tick; } };
+    rd.readAsText(f); ev.target.value = '';
+  });
+})();
+function _wordsOverlayOpen() {
+  const box = document.getElementById('wordsAll');
+  box.innerHTML = '';
+  if (!ASSOC.found.length) box.textContent = '（まだ何も見つけていない）';
+  for (const w of ASSOC.found) {
+    const b = document.createElement('button');
+    b.className = 'zb'; b.style.position = 'static';
+    b.textContent = (ASSOC.focusWord === w ? '◎ ' : '') + w;
+    if (ASSOC.focusWord === w) b.style.borderColor = '#ffd97a';
+    b.addEventListener('click', e => {
+      e.stopPropagation();
+      ASSOC.focusWord = (ASSOC.focusWord === w) ? null : w;
+      _wordsOverlayOpen(); _assocUI();
+    });
+    box.appendChild(b);
+  }
+  document.getElementById('wordsOverlay').style.display = 'block';
+}
+
+// --- セーブ/ロード（JSON・単一HTML流儀） --------------------------------------
+function _assocSaveData() {
+  return JSON.stringify({
+    v: 1, when: Date.now(),
+    game: {
+      mapKey: S.mapKey, px: S.player.x, py: S.player.y, dir: S.player.dir,
+      hp: S.hp, hpMax: S.hpMax, san: S.san, sanStart: S.sanStart, mythos: S.mythos,
+      sanLostTotal: S.sanLostTotal, indefinite: S.indefinite, shaken: S.shaken,
+      time: S.time, timeMax: S.timeMax,
+      clues: [...S.clues], flags: [...S.flags], used: [...S.used],
+    },
+    assoc: {
+      found: [...ASSOC.found], lod: { ...ASSOC.lod }, fired: [...ASSOC.fired],
+      grewUnseen: { ...ASSOC.grewUnseen }, focusWord: ASSOC.focusWord,
+    },
+  });
+}
+function _assocApply(d) {
+  if (!d || d.v !== 1 || !d.game || !d.assoc) throw new Error('bad save');
+  const gm = d.game;
+  S.hp = gm.hp; S.hpMax = gm.hpMax; S.san = gm.san; S.sanStart = gm.sanStart;
+  S.mythos = gm.mythos; S.sanLostTotal = gm.sanLostTotal; S.indefinite = !!gm.indefinite;
+  S.shaken = gm.shaken; S.time = gm.time; S.timeMax = gm.timeMax;
+  S.clues = new Set(gm.clues); S.flags = new Set(gm.flags); S.used = new Set(gm.used);
+  ASSOC.found = [...d.assoc.found]; ASSOC.lod = { ...d.assoc.lod };
+  ASSOC.fired = new Set(d.assoc.fired); ASSOC.grewUnseen = { ...d.assoc.grewUnseen };
+  ASSOC.focusWord = d.assoc.focusWord || null;
+  _resetZoom(); ASSOC.ripples.length = 0; ASSOC.note = ''; ASSOC.notePair = '';
+  _cardCache.clear();                          // LOD変化でシーンが変わり得るため作り直し
+  loadMap(gm.mapKey, gm.px, gm.py, gm.dir || 'down');
+  S.scene = 'map';
+  ASSOC.lastBatch = S.tick; ASSOC.lastMapKey = S.mapKey; ASSOC.mapBannerT = -9999;
+  _assocUI();
+}
+function _assocExport() {
+  const blob = new Blob([_assocSaveData()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'stacks-assoc-save.json';
+  a.click(); URL.revokeObjectURL(a.href);
+  ASSOC.note = 'セーブを書き出した'; ASSOC.noteT = S.tick;
+}
+function _assocImport(json) { _assocApply(JSON.parse(json)); ASSOC.note = 'ロードした'; ASSOC.noteT = S.tick; }
+
 function _assocUI() {
   const panel = document.getElementById('wordsPanel');
   if (panel) panel.style.display = S.scene === 'battle' ? 'none' : 'block';
@@ -75,7 +166,8 @@ function _assocUI() {
   if (!ASSOC.found.length) wl.textContent = '—';
   else {
     const tail = ASSOC.found.slice(-3).join('・');
-    wl.textContent = (ASSOC.found.length > 3 ? '(' + ASSOC.found.length + ') …' : '') + tail;
+    const fw = ASSOC.focusWord ? '◎' + ASSOC.focusWord + '｜' : '';
+    wl.textContent = fw + (ASSOC.found.length > 3 ? '(' + ASSOC.found.length + ') …' : '') + tail;
   }
   document.getElementById('zoomIn').disabled = !_zoomableSpot() && !ASSOC.focus ? true : (ASSOC.focus && ASSOC.depth >= _zoomCap(ASSOC.focus));
   document.getElementById('zoomOut').disabled = ASSOC.depth <= 0;
@@ -144,10 +236,18 @@ addEventListener('keydown', e => {
 
 // --- 疑似バッチ（30秒周期の共起判定） ------------------------------------------
 function _assocBatch() {
-  for (const [a, b, target, msg] of ASSOC_TREE.edges) {
-    const key = a + '|' + b;
+  // 発火可能エッジを列挙し、焦点語を含むものがあれば優先（=プレイヤーの連想が世界の育つ順を曲げる）
+  let pick = null;
+  for (const e of ASSOC_TREE.edges) {
+    const key = e[0] + '|' + e[1];
     if (ASSOC.fired.has(key)) continue;
-    if (!ASSOC.found.includes(a) || !ASSOC.found.includes(b)) continue;
+    if (!ASSOC.found.includes(e[0]) || !ASSOC.found.includes(e[1])) continue;
+    if (!pick) pick = e;
+    if (ASSOC.focusWord && (e[0] === ASSOC.focusWord || e[1] === ASSOC.focusWord)) { pick = e; break; }
+  }
+  if (pick) {
+    const [a, b, target, msg] = pick;
+    const key = a + '|' + b;
     ASSOC.fired.add(key);
     ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
     ASSOC.grewUnseen[target] = true;
@@ -158,8 +258,7 @@ function _assocBatch() {
       if (!m) continue;
       for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(target); if (x >= 0) ASSOC.ripples.push({ mapKey: mk, tx: x, ty: y, t0: S.tick }); }
     }
-    ASSOC.note = msg; ASSOC.noteT = S.tick;
-    return;                                    // 1バッチ1エッジ（じわり感を保つ）
+    ASSOC.note = msg; ASSOC.noteT = S.tick;   // 1バッチ1エッジ（じわり感を保つ）
   }
 }
 

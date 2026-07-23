@@ -265,6 +265,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const d4 = T.mkCard('7', 4).getContext('2d').getImageData(0, 0, 256, 224).data;
   let nd = 0; for (let i2 = 0; i2 < d3.length; i2 += 40) if (d3[i2] !== d4[i2]) nd++;
   chk('深度4は深度3よりさらに描き直される', nd > 100, nd + '点');
+  // === 開発者グラフ ===
+  const gb2 = w.document.getElementById('graphBtn');
+  chk('グラフボタンが存在', !!gb2);
+  gb2.click(); await sleep(600);
+  chk('グラフウィンドウが開きライブ更新される', w.document.getElementById('graphWin').style.display === 'block');
+  // 判定ログ: これまでのスタブ発火とLLM関連の記録が残っている
+  chk('判定ログにスタブ発火が記録されている', A.devLog.some(e2 => e2.ok && e2.src === 'stub'));
+  chk('判定ログにLLM却下が記録されている', A.devLog.some(e2 => !e2.ok && e2.src === 'llm'), 
+    A.devLog.filter(e2 => !e2.ok).map(e2 => e2.reason).join(','));
+  chk('判定ログにLLM採用が記録されている', A.devLog.some(e2 => e2.ok && e2.src === 'llm'));
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'g' }));
+  await sleep(150);
+  chk('Gキーでグラフが閉じる', w.document.getElementById('graphWin').style.display === 'none');
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

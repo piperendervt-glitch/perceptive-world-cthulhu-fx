@@ -23,7 +23,9 @@ const ASSOC = {
   judge: 'stub',                              // 判定モード: 'off' | 'stub' | 'llm'
   judgeUrl: 'http://127.0.0.1:8787',          // サイドカー（Demo 2）
   llmPending: false, llmDown: false,          // LLM往復中フラグ / 直近の接続失敗
+  devLog: [],                                 // 開発者向け: 判定の採否履歴（直近20件）
 };
+function _devLog(entry) { entry.tick = S.tick; ASSOC.devLog.push(entry); if (ASSOC.devLog.length > 20) ASSOC.devLog.shift(); }
 const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' };
 
 // --- 連想ミニツリー（ハードコード・Demo 0用） --------------------------------
@@ -75,6 +77,116 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   panel.innerHTML = '<span style="color:#ffd97a">発見語</span> <span id="wordsList">—</span>';
   document.getElementById('screen').appendChild(panel);
 })();
+// --- 開発者グラフ: 連想ツリーの構造と状態をライブ表示（プレイヤー向けではない） ----
+// ノードリンク図: 左列=語 / 右列=場所(LODゲージ) / 語ペアは結節点で束ねて対象へ矢印。
+// 色の意味: 金=発火済み / 明滅=発火可能 / 淡=未成立 / 紫=LLM生成 / 青=共鳴 / ◎=焦点語
+(function () {
+  const gb = document.createElement('button');
+  gb.id = 'graphBtn'; gb.textContent = 'グラフ';
+  gb.style.cssText = 'position:absolute;left:3%;top:30.5%;z-index:40;font:inherit;font-size:10px;'
+    + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
+  const gw = document.createElement('div');
+  gw.id = 'graphWin'; gw.className = 'win';
+  gw.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:31;'
+    + 'display:none;padding:8px;';
+  gw.innerHTML = '<canvas id="graphCv" width="560" height="430" style="display:block;width:min(78vmin,560px);image-rendering:auto"></canvas>';
+  document.getElementById('screen').appendChild(gb);
+  document.getElementById('screen').appendChild(gw);
+  let timer = null;
+  const toggle = () => {
+    const on = gw.style.display === 'none';
+    gw.style.display = on ? 'block' : 'none';
+    if (on) { _graphDraw(); timer = setInterval(_graphDraw, 400); }
+    else if (timer) { clearInterval(timer); timer = null; }
+  };
+  gb.addEventListener('click', e => { e.stopPropagation(); toggle(); });
+  addEventListener('keydown', e => { if ((e.key === 'g' || e.key === 'G') && !e.repeat) toggle(); });
+})();
+function _authoredKeySet() {
+  const s = new Set();
+  for (const [a, b] of ASSOC_TREE.edges) { s.add(a + '|' + b); s.add(b + '|' + a); }
+  return s;
+}
+function _graphDraw() {
+  const cv2 = document.getElementById('graphCv'); if (!cv2) return;
+  const q = cv2.getContext('2d');
+  q.fillStyle = '#0a0e1a'; q.fillRect(0, 0, 560, 430);
+  q.font = '11px DotGothic16, monospace';
+  // 語ノード（著述ツリーの全語 + LLMエッジで使われた語）: 左列
+  const words = [];
+  for (const id in ASSOC_TREE.spots) for (const d in (ASSOC_TREE.spots[id].words || {})) {
+    const w2 = ASSOC_TREE.spots[id].words[d]; if (!words.includes(w2)) words.push(w2);
+  }
+  for (const w2 of ASSOC.found) if (!words.includes(w2)) words.push(w2);
+  const wy = {}, x0 = 92;
+  words.forEach((w2, i) => { wy[w2] = 34 + i * 26; });
+  // 場所ノード: 右列（フロア順）
+  const spotIds = Object.keys(SPOT).sort((a, b) => (SPOT[a].map + a).localeCompare(SPOT[b].map + b));
+  const sy = {}, x1 = 470;
+  spotIds.forEach((id, i) => { sy[id] = 30 + i * 25; });
+  const reso = _resonantSpots();
+  // 場所の描画
+  for (const id of spotIds) {
+    const y = sy[id], lv = ASSOC.lod[id] || 0;
+    if (reso.has(id)) { q.strokeStyle = 'rgba(120,170,255,.9)'; q.strokeRect(x1 - 6, y - 11, 92, 20); }
+    q.fillStyle = ASSOC.grewUnseen[id] ? '#ffd97a' : '#cfd4e8';
+    q.fillText(SPOT[id].map + ':' + SPOT[id].name, x1, y);
+    for (let k = 0; k < 3; k++) {                          // LODゲージ ●●○
+      q.fillStyle = k < lv ? '#ffc860' : '#3a4160';
+      q.beginPath(); q.arc(x1 + 8 + k * 9, y + 7, 3, 0, 7); q.fill();
+    }
+  }
+  // エッジの描画（著述＋LLM生成）
+  const drawEdge = (a, b, target, state, llm) => {
+    if (wy[a] == null || wy[b] == null || sy[target] == null) return;
+    const jx = 265, jy = (wy[a] + wy[b]) / 2;
+    const col = llm ? (state === 'fired' ? 'rgba(200,140,255,.95)' : 'rgba(200,140,255,.4)')
+      : state === 'fired' ? 'rgba(255,200,110,.95)'
+      : state === 'ready' ? 'rgba(255,240,180,' + (.5 + .4 * Math.sin(S.tick * .1)).toFixed(2) + ')'
+      : 'rgba(120,130,160,.3)';
+    q.strokeStyle = col; q.lineWidth = state === 'fired' ? 1.6 : 1;
+    q.setLineDash(state === 'idle' ? [3, 3] : []);
+    q.beginPath(); q.moveTo(x0 + 66, wy[a] - 4); q.lineTo(jx, jy); q.moveTo(x0 + 66, wy[b] - 4); q.lineTo(jx, jy); q.stroke();
+    q.beginPath(); q.moveTo(jx, jy); q.lineTo(x1 - 10, sy[target] - 4); q.stroke();
+    q.setLineDash([]);
+    q.fillStyle = col; q.beginPath(); q.arc(jx, jy, 2.5, 0, 7); q.fill();
+    q.beginPath();                                          // 矢印
+    q.moveTo(x1 - 10, sy[target] - 4); q.lineTo(x1 - 16, sy[target] - 8); q.lineTo(x1 - 16, sy[target]); q.closePath(); q.fill();
+  };
+  for (const [a, b, target] of ASSOC_TREE.edges) {
+    const state = _edgeFired(a, b) ? 'fired'
+      : (ASSOC.found.includes(a) && ASSOC.found.includes(b)) ? 'ready' : 'idle';
+    drawEdge(a, b, target, state, false);
+  }
+  const authored = _authoredKeySet();
+  for (const k of ASSOC.fired) {                            // LLM生成エッジ（著述外）
+    if (authored.has(k)) continue;
+    const [a, b] = k.split('|');
+    const rec = ASSOC.devLog.find(e => e.a === a && e.b === b && e.ok);
+    drawEdge(a, b, rec ? rec.target : spotIds[0], 'fired', true);
+  }
+  // 語の描画（エッジの上に重ねて可読性を確保）
+  for (const w2 of words) {
+    const y = wy[w2], found = ASSOC.found.includes(w2);
+    q.fillStyle = 'rgba(10,14,26,.8)'; q.fillRect(x0 - 4, y - 11, 74, 15);
+    if (ASSOC.focusWord === w2) { q.strokeStyle = '#ffd97a'; q.strokeRect(x0 - 4, y - 11, 74, 15); }
+    q.fillStyle = found ? '#ffe8a0' : '#5a637f';
+    q.fillText((ASSOC.focusWord === w2 ? '◎' : '') + w2, x0, y);
+  }
+  // 判定ログ（下段・直近5件）
+  q.fillStyle = '#8a93b8'; q.fillText('判定ログ（新しい順）:', 12, 348);
+  const recent = ASSOC.devLog.slice(-5).reverse();
+  recent.forEach((e, i) => {
+    q.fillStyle = e.ok ? (e.src === 'llm' ? '#c88cff' : '#ffc860') : '#e07070';
+    const txt = e.ok ? `[${e.src}] ${e.a}×${e.b} → ${SPOT[e.target] ? SPOT[e.target].name : e.target}`
+      : `[${e.src}] 却下: ${e.reason}` + (e.a ? ` (${e.a}×${e.b}→${e.target})` : '');
+    q.fillText(txt.slice(0, 62), 12, 364 + i * 13);
+  });
+  // 凡例
+  q.fillStyle = '#6a7390';
+  q.fillText('金=著述発火 紫=LLM生成 明滅=発火可能 破線=未成立 青枠=共鳴 ●=LOD', 12, 424);
+}
+
 // --- 発見語オーバーレイ: 全リスト表示・焦点語の選択・セーブ/ロード -------------
 (function () {
   const ov = document.createElement('div');
@@ -281,7 +393,8 @@ function _resonantSpots() {
 // --- 疑似バッチ（30秒周期の共起判定） ------------------------------------------
 function _edgeFired(a, b) { return ASSOC.fired.has(a + '|' + b) || ASSOC.fired.has(b + '|' + a); }
 const ASSOC_LOD_MAX = 3;                       // LODインフレ上限（しょうてん最大 4/4）
-function _fireEdge(a, b, target, msg) {
+function _fireEdge(a, b, target, msg, srcName) {
+  _devLog({ src: srcName || 'stub', ok: true, a, b, target });
   ASSOC.fired.add(a + '|' + b);
   ASSOC.lod[target] = Math.min(ASSOC_LOD_MAX, (ASSOC.lod[target] || 0) + 1);
   ASSOC.grewUnseen[target] = true;
@@ -302,7 +415,7 @@ function _stubJudge() {
     if (!pick) pick = e;
     if (ASSOC.focusWord && (e[0] === ASSOC.focusWord || e[1] === ASSOC.focusWord)) { pick = e; break; }
   }
-  if (pick) _fireEdge(pick[0], pick[1], pick[2], pick[3]);
+  if (pick) _fireEdge(pick[0], pick[1], pick[2], pick[3], 'stub');
 }
 // LLM判定（Demo 2）: サイドカーへ問い合わせ、返答を検証層に通してから適用。
 // 失敗（接続不可・不正応答・検証却下）は同バッチ内でスタブへ静かに劣化する。
@@ -333,14 +446,16 @@ function _llmJudge() {
     const v = _llmValidate(res && res.edge);
     ASSOC.llmDown = false;
     if (v && typeof v === 'object') {
-      _fireEdge(v.a, v.b, v.target, v.note || 'その連想に、世界のどこかが応えた。');
+      _fireEdge(v.a, v.b, v.target, v.note || 'その連想に、世界のどこかが応えた。', 'llm');
     } else if (typeof v === 'string') {
-      _stubJudge();                            // 検証却下 → スタブへ劣化（却下理由はログのみ）
+      _devLog({ src: 'llm', ok: false, reason: v, a: res && res.edge && res.edge.a, b: res && res.edge && res.edge.b, target: res && res.edge && res.edge.target });
+      _stubJudge();                            // 検証却下 → スタブへ劣化
       console.warn('[assoc] LLM edge rejected:', v);
     }
     // v === null（良い連想なし）は何もしない=正常
   }).catch(() => {
     ASSOC.llmDown = true;
+    _devLog({ src: 'llm', ok: false, reason: 'conn' });
     _stubJudge();                              // 接続不可 → スタブへ劣化
   }).finally(() => { if (tm) clearTimeout(tm); ASSOC.llmPending = false; _assocUI(); });
 }

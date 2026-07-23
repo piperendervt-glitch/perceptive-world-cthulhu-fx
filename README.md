@@ -35,6 +35,16 @@ OFF→ライト→+影→全部 の4段階切替、Bキー/DoFボタンで被写
 共通コアは `tools/fx_core.js`、ビルドは `python3 tools/build_fx.py all`。
 設計・検証記録・調整履歴は [`docs/FX_DESIGN.md`](docs/FX_DESIGN.md)。
 
+**連想デモ（Demo 2: ローカルLLM判定）**:
+`stacks-assoc.html` の左側「判定」ボタンで スタブ→LLM→OFF を切替。LLMモードは
+サイドカー経由でローカル Ollama に連想判定を委ねる（接続不可時はスタブへ自動劣化）:
+```
+python3 tools/assoc_sidecar.py --model qwen2.5:7b     # 既定ポート 8787 / 127.0.0.1のみ
+python3 tools/assoc_sidecar.py --mock                 # Ollama不要の動作確認モード
+```
+LLMの応答はゲーム側の検証層（語の実在・スポットの実在・重複・1バッチ1本）を通過した
+ものだけが世界に適用される。
+
 **FXテスト**:
 `node tools/test_stacks.js stacks-fx.html`（ロジック43項目）／
 `node tools/test_fx.js`（描画15+項目・低SANスイープ negative test）／

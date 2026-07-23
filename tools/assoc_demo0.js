@@ -20,6 +20,9 @@ const ASSOC = {
   lastMapKey: '', mapBannerT: -9999,
   grewUnseen: {},                             // LODが上がったがまだ覗いていないスポット
   focusWord: null,                            // 焦点語: いま追いかけている語（バッチが優先する）
+  judge: 'stub',                              // 判定モード: 'off' | 'stub' | 'llm'
+  judgeUrl: 'http://127.0.0.1:8787',          // サイドカー（Demo 2）
+  llmPending: false, llmDown: false,          // LLM往復中フラグ / 直近の接続失敗
 };
 const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' };
 
@@ -52,6 +55,16 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   const fb = document.getElementById('fxBtn'), db = document.getElementById('dofBtn');
   if (fb) { fb.style.right = 'auto'; fb.style.left = '3%'; fb.style.top = '14%'; }
   if (db) { db.style.right = 'auto'; db.style.left = '3%'; db.style.top = '19.5%'; }
+  const jb = document.createElement('button');
+  jb.id = 'judgeBtn'; jb.textContent = '判定:スタブ';
+  jb.style.cssText = 'position:absolute;left:3%;top:25%;z-index:40;font:inherit;font-size:10px;'
+    + 'padding:3px 8px;background:rgba(20,30,60,.85);color:#cfe0ff;border:1px solid #4a5a8a;border-radius:4px;cursor:pointer;';
+  jb.addEventListener('click', e => {
+    e.stopPropagation();
+    ASSOC.judge = ASSOC.judge === 'stub' ? 'llm' : (ASSOC.judge === 'llm' ? 'off' : 'stub');
+    ASSOC.llmDown = false; _assocUI();
+  });
+  document.getElementById('screen').appendChild(jb);
   const z = document.getElementById('zoom');
   z.style.display = 'flex';
   document.getElementById('zlvlLbl').textContent = 'しょうてん';
@@ -123,7 +136,7 @@ function _assocSaveData() {
     },
     assoc: {
       found: [...ASSOC.found], lod: { ...ASSOC.lod }, fired: [...ASSOC.fired],
-      grewUnseen: { ...ASSOC.grewUnseen }, focusWord: ASSOC.focusWord,
+      grewUnseen: { ...ASSOC.grewUnseen }, focusWord: ASSOC.focusWord, judge: ASSOC.judge,
     },
   });
 }
@@ -137,6 +150,7 @@ function _assocApply(d) {
   ASSOC.found = [...d.assoc.found]; ASSOC.lod = { ...d.assoc.lod };
   ASSOC.fired = new Set(d.assoc.fired); ASSOC.grewUnseen = { ...d.assoc.grewUnseen };
   ASSOC.focusWord = d.assoc.focusWord || null;
+  if (d.assoc.judge) ASSOC.judge = d.assoc.judge;
   _resetZoom(); ASSOC.ripples.length = 0; ASSOC.note = ''; ASSOC.notePair = '';
   _cardCache.clear();                          // LOD変化でシーンが変わり得るため作り直し
   loadMap(gm.mapKey, gm.px, gm.py, gm.dir || 'down');
@@ -157,6 +171,9 @@ function _assocImport(json) { _assocApply(JSON.parse(json)); ASSOC.note = 'ロ�
 function _assocUI() {
   const panel = document.getElementById('wordsPanel');
   if (panel) panel.style.display = S.scene === 'battle' ? 'none' : 'block';
+  const jb = document.getElementById('judgeBtn');
+  if (jb) jb.textContent = ASSOC.judge === 'off' ? '判定:OFF'
+    : (ASSOC.judge === 'stub' ? '判定:スタブ' : (ASSOC.llmDown ? '判定:LLM(切断→スタブ)' : '判定:LLM'));
   const n = document.getElementById('zlvlN');
   if (ASSOC.focus) {
     n.textContent = ASSOC.depth + '/' + _zoomCap(ASSOC.focus);
@@ -262,31 +279,73 @@ function _resonantSpots() {
 }
 
 // --- 疑似バッチ（30秒周期の共起判定） ------------------------------------------
-function _assocBatch() {
+function _edgeFired(a, b) { return ASSOC.fired.has(a + '|' + b) || ASSOC.fired.has(b + '|' + a); }
+function _fireEdge(a, b, target, msg) {
+  ASSOC.fired.add(a + '|' + b);
+  ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
+  ASSOC.grewUnseen[target] = true;
+  ASSOC.notePair = '「' + a + '」×「' + b + '」';
+  for (const mk of ['f1', 'b1', 'b2']) {
+    const m = (typeof MAPS !== 'undefined' && MAPS[mk]) ? MAPS[mk].m : null;
+    if (!m) continue;
+    for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(target); if (x >= 0) ASSOC.ripples.push({ mapKey: mk, tx: x, ty: y, t0: S.tick }); }
+  }
+  ASSOC.note = msg; ASSOC.noteT = S.tick;     // 1バッチ1エッジ（じわり感を保つ）
+}
+function _stubJudge() {
   // 発火可能エッジを列挙し、焦点語を含むものがあれば優先（=プレイヤーの連想が世界の育つ順を曲げる）
   let pick = null;
   for (const e of ASSOC_TREE.edges) {
-    const key = e[0] + '|' + e[1];
-    if (ASSOC.fired.has(key)) continue;
+    if (_edgeFired(e[0], e[1])) continue;
     if (!ASSOC.found.includes(e[0]) || !ASSOC.found.includes(e[1])) continue;
     if (!pick) pick = e;
     if (ASSOC.focusWord && (e[0] === ASSOC.focusWord || e[1] === ASSOC.focusWord)) { pick = e; break; }
   }
-  if (pick) {
-    const [a, b, target, msg] = pick;
-    const key = a + '|' + b;
-    ASSOC.fired.add(key);
-    ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
-    ASSOC.grewUnseen[target] = true;
-    ASSOC.notePair = '「' + a + '」×「' + b + '」';
-    // 対象スポットの位置を全マップから探して波紋を登録
-    for (const [mk, rowsName] of [['f1', 'F1'], ['b1', 'B1'], ['b2', 'B2']]) {
-      const m = (typeof MAPS !== 'undefined' && MAPS[mk]) ? MAPS[mk].m : null;
-      if (!m) continue;
-      for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(target); if (x >= 0) ASSOC.ripples.push({ mapKey: mk, tx: x, ty: y, t0: S.tick }); }
+  if (pick) _fireEdge(pick[0], pick[1], pick[2], pick[3]);
+}
+// LLM判定（Demo 2）: サイドカーへ問い合わせ、返答を検証層に通してから適用。
+// 失敗（接続不可・不正応答・検証却下）は同バッチ内でスタブへ静かに劣化する。
+function _llmValidate(e) {
+  if (!e || typeof e !== 'object' || e.a == null) return null;                 // 「良い連想なし」
+  const { a, b, target } = e;
+  if (typeof a !== 'string' || typeof b !== 'string' || typeof target !== 'string') return 'bad types';
+  if (a === b) return 'same word';
+  if (!ASSOC.found.includes(a) || !ASSOC.found.includes(b)) return 'unknown word';
+  if (!SPOT[target]) return 'unknown spot';
+  if (_edgeFired(a, b)) return 'already fired';
+  return { a, b, target, note: (typeof e.note === 'string' ? e.note.replace(/\s+/g, ' ').slice(0, 40) : '') };
+}
+function _llmJudge() {
+  if (ASSOC.llmPending) return;
+  ASSOC.llmPending = true;
+  const spots = {}; for (const id in ASSOC_TREE.spots) if (SPOT[id]) spots[id] = SPOT[id].name;
+  for (const id in SPOT) if (!spots[id]) spots[id] = SPOT[id].name;
+  const firedPairs = [...ASSOC.fired].map(k => k.split('|'));
+  const payload = { found: [...ASSOC.found], focusWord: ASSOC.focusWord, fired: firedPairs, spots };
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const tm = ctl ? setTimeout(() => ctl.abort(), 15000) : null;
+  fetch(ASSOC.judgeUrl + '/judge', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload), signal: ctl ? ctl.signal : undefined,
+  }).then(r => r.json()).then(res => {
+    const v = _llmValidate(res && res.edge);
+    ASSOC.llmDown = false;
+    if (v && typeof v === 'object') {
+      _fireEdge(v.a, v.b, v.target, v.note || 'その連想に、世界のどこかが応えた。');
+    } else if (typeof v === 'string') {
+      _stubJudge();                            // 検証却下 → スタブへ劣化（却下理由はログのみ）
+      console.warn('[assoc] LLM edge rejected:', v);
     }
-    ASSOC.note = msg; ASSOC.noteT = S.tick;   // 1バッチ1エッジ（じわり感を保つ）
-  }
+    // v === null（良い連想なし）は何もしない=正常
+  }).catch(() => {
+    ASSOC.llmDown = true;
+    _stubJudge();                              // 接続不可 → スタブへ劣化
+  }).finally(() => { if (tm) clearTimeout(tm); ASSOC.llmPending = false; _assocUI(); });
+}
+function _assocBatch() {
+  if (ASSOC.judge === 'off') return;
+  if (ASSOC.judge === 'llm') _llmJudge();
+  else _stubJudge();
 }
 
 // --- 注視カード: (spot,深度) ごとにプロシージャル生成してキャッシュ ------------

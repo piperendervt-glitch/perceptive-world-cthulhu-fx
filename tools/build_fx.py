@@ -28,7 +28,7 @@ def build(name):
     out = base.replace(ANCHOR, parts + "\n" + ANCHOR)
     if t['title']:
         out = out.replace(t['title'][0], t['title'][1])
-    open(os.path.join(ROOT, t['out']), 'w', encoding='utf-8').write(out)
+    open(os.path.join(ROOT, t['out']), 'w', encoding='utf-8', newline='\n').write(out)
     print(f"built {t['out']} ({len(out)} bytes)")
 if __name__ == '__main__':
     which = sys.argv[1] if len(sys.argv) > 1 else 'all'

@@ -223,6 +223,35 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('ロードで焦点語が復元', A.focusWord === '潮の匂い');
   chk('ロードで位置・SANが復元', S.player.x === px2 && S.player.y === py2 && S.mapKey === mk2 && S.san === san2,
     `pos(${S.player.x},${S.player.y}) san${S.san}`);
+  // === Demo 2: 判定モードとLLM経路（fetchをモックして契約を検証） ===
+  const jb2 = w.document.getElementById('judgeBtn');
+  chk('判定ボタンが存在（既定スタブ）', jb2 && A.judge === 'stub');
+  jb2.click(); await sleep(100);
+  chk('クリックでLLMモードへ', A.judge === 'llm');
+  // (a) 正常応答: 新規エッジ（発見語2つ・実在スポット）が検証を通って適用される
+  const freshA = A.found[0], freshB = A.found[A.found.length - 1];
+  const lod6 = A.lod['6'] || 0;
+  w.fetch = () => Promise.resolve({ json: () => Promise.resolve({ edge: { a: freshA, b: freshB, target: '6', note: 'テスト応答。' } }) });
+  T.batch(); await sleep(300);
+  chk('LLM応答の新規エッジが適用される', (A.lod['6'] || 0) === lod6 + 1 && A.fired.has(freshA + '|' + freshB),
+    `6:${lod6}->${A.lod['6']}`);
+  // (b) 検証却下: 未知の語 → スタブへ劣化（スタブ側は発火可能が残っていれば発火）
+  const firedN = A.fired.size;
+  w.fetch = () => Promise.resolve({ json: () => Promise.resolve({ edge: { a: '存在しない語', b: freshB, target: '6', note: 'x' } }) });
+  T.batch(); await sleep(300);
+  chk('未知語の応答は却下される（そのエッジは焼かれない）', !A.fired.has('存在しない語|' + freshB));
+  // (c) 接続断: fetch reject → llmDown が立ち、ラベルに切断表示
+  w.fetch = () => Promise.reject(new Error('conn refused'));
+  T.batch(); await sleep(300);
+  chk('接続断で劣化フラグが立つ', A.llmDown === true);
+  chk('ボタンに切断が表示される', jb2.textContent.includes('切断'));
+  jb2.click(); await sleep(100);
+  chk('クリックでOFFへ', A.judge === 'off');
+  const firedOff = A.fired.size;
+  T.batch(); await sleep(200);
+  chk('OFFでは何も発火しない', A.fired.size === firedOff);
+  jb2.click(); await sleep(100);
+  chk('一周してスタブへ戻る', A.judge === 'stub');
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

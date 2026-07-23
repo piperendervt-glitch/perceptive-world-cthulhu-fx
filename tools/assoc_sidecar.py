@@ -37,11 +37,15 @@ PROMPT = """あなたはクトゥルフ神話風探索ゲームの「連想判�
 # すでに結ばれた組（これらは選ばない）
 {fired}
 
+# 直前に却下された組（同じ組を再提案してはいけない。別の組を選ぶこと）
+{rejected}
+
 # 出力形式（JSONのみ。他のテキストは一切出力しない）
 {{"a": "語1", "b": "語2", "target": "場所id", "note": "その場所で何かが変わる気配を30字以内の不穏な一文で"}}
 
-制約: a と b は発見済みの語から選ぶ。target は場所idの一覧から選ぶ。
-良い連想が無ければ {{"a": null}} とだけ出力する。
+制約: a と b は発見済みの語のリストにある文字列そのものから選ぶ。
+場所の名前（司書の机・破れた頁など）は語ではない——a や b に使ってはいけない。
+target は場所idの一覧から選ぶ。良い連想が無ければ {{"a": null}} とだけ出力する。
 """
 
 
@@ -72,6 +76,7 @@ def judge_llm(payload):
         focus=payload.get("focusWord") or "（なし）",
         spots="\n".join(f"{k}: {v}" for k, v in spots.items()),
         fired="\n".join("・".join(p) for p in payload.get("fired", [])) or "（なし）",
+        rejected="\n".join("・".join(p) for p in payload.get("rejectedRecent", [])) or "（なし）",
     )
     body = json.dumps({
         "model": ARGS.model,

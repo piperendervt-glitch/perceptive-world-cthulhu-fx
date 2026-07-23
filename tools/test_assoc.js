@@ -240,6 +240,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   w.fetch = () => Promise.resolve({ json: () => Promise.resolve({ edge: { a: '存在しない語', b: freshB, target: '6', note: 'x' } }) });
   T.batch(); await sleep(300);
   chk('未知語の応答は却下される（そのエッジは焼かれない）', !A.fired.has('存在しない語|' + freshB));
+  // (b2) ペイロード契約: 直近の却下ペアが rejectedRecent としてサイドカーへ送られる
+  let captured = null;
+  w.fetch = (url, opt) => { captured = JSON.parse(opt.body); return Promise.resolve({ json: () => Promise.resolve({ edge: { a: null } }) }); };
+  T.batch(); await sleep(300);
+  chk('ペイロードに直近却下ペアが含まれる', captured && Array.isArray(captured.rejectedRecent)
+    && captured.rejectedRecent.some(p2 => p2[0] === '存在しない語'),
+    captured ? JSON.stringify(captured.rejectedRecent) : 'no capture');
   // (c) 接続断: fetch reject → llmDown が立ち、ラベルに切断表示
   w.fetch = () => Promise.reject(new Error('conn refused'));
   T.batch(); await sleep(300);

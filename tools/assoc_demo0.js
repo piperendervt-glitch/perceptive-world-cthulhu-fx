@@ -474,7 +474,8 @@ function _llmJudge() {
   const spots = {}; for (const id in ASSOC_TREE.spots) if (SPOT[id]) spots[id] = SPOT[id].name;
   for (const id in SPOT) if (!spots[id]) spots[id] = SPOT[id].name;
   const firedPairs = [...ASSOC.fired].map(k => k.split('|'));
-  const payload = { found: [...ASSOC.found], focusWord: ASSOC.focusWord, fired: firedPairs, spots };
+  const rejectedRecent = ASSOC.devLog.filter(e => !e.ok && e.a && e.b).slice(-5).map(e => [e.a, e.b]);
+  const payload = { found: [...ASSOC.found], focusWord: ASSOC.focusWord, fired: firedPairs, spots, rejectedRecent };
   const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   const tm = ctl ? setTimeout(() => ctl.abort(), 15000) : null;
   fetch(ASSOC.judgeUrl + '/judge', {

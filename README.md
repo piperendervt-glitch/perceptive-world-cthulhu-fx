@@ -35,12 +35,25 @@ OFF→ライト→+影→全部 の4段階切替、Bキー/DoFボタンで被写
 共通コアは `tools/fx_core.js`、ビルドは `python3 tools/build_fx.py all`。
 設計・検証記録・調整履歴は [`docs/FX_DESIGN.md`](docs/FX_DESIGN.md)。
 
-**FXテスト**（要 `npm i jsdom canvas`）:
+**FXテスト**:
 `node tools/test_stacks.js stacks-fx.html`（ロジック43項目）／
 `node tools/test_fx.js`（描画15+項目・低SANスイープ negative test）／
 `node tools/test_fx_foghorn.js`（foghorn版）
 
-**push 前チェック**（任意・推奨）: `ln -s ../../tools/pre-push.sh .git/hooks/pre-push` を一度張ると、push 前に `build_fx.py all` の再現性と上記6テストの ALL PASS を自動検査し、失敗時は push を中止します。
+テスト依存（`jsdom` / `canvas`）は 2 系統で用意する:
+
+- **手動テスト**: 各 OS でリポジトリ直下に一度だけ
+  `npm ci && npm rebuild canvas --ignore-scripts=false` を実行する
+  （`npm ci` は `package-lock.json` で厳密に固定した版を入れ、`canvas` の
+  ネイティブバイナリは `.npmrc` の `ignore-scripts=true` を上書きして取得する）。
+  以降は `node tools/…` を直接叩けばこの `node_modules` が使われる。
+- **push フック**: `tools/pre-push.sh` は上記とは別に、リポジトリ外の
+  lockfile 駆動キャッシュ
+  （`~/.cache/pw-fx-testdeps/<platform>-<arch>-<lockfileハッシュ>`）へ
+  `package.json` / `package-lock.json` を持ち込んで自前で構築するため、
+  **フックのための事前準備は不要**。`package-lock.json` が変われば自動で再構築される。
+
+**push 前チェック**（任意・推奨）: `ln -s ../../tools/pre-push.sh .git/hooks/pre-push`（symlink 不可なら `cp`）を一度張ると、push 前に `build_fx.py all` の再現性と上記6テストの ALL PASS を自動検査し、失敗時は push を中止します。
 
 > 派生元: 本リポジトリは [`perceptive-world-cthulhu`](https://github.com/piperendervt-glitch/perceptive-world-cthulhu) の複製に FX層を追加したものです。
 

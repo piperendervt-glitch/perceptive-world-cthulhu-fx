@@ -13,8 +13,15 @@
 #         ソース（base HTML＋fx_core.js＋アダプタ）と一致していることを保証。
 #    2. FX/連想まわりの 6 テストが全て ALL PASS
 #
-#  リポジトリを汚さないため jsdom / canvas はスクラッチに隔離し NODE_PATH で解決する
-#  （run_tests.sh と同じ規約。node_modules / package.json をリポジトリに置かない）。
+#  リポジトリを汚さないため jsdom / canvas はリポジトリ外のキャッシュに隔離し
+#  NODE_PATH で解決する。キャッシュは「プラットフォーム × lockfile 内容」ごとに
+#  分ける:
+#      ~/.cache/pw-fx-testdeps/<platform>-<arch>-<sha256(package-lock.json)[:12]>
+#  canvas はネイティブバイナリなので OS/arch が変われば作り直す必要があり、
+#  package-lock.json が変われば依存が変わったとみなして自動で再構築される。
+#  構築は package.json / package-lock.json をコピーして `npm ci`（install
+#  スクリプト有効：canvas の prebuilt バイナリ取得のため）で行う。
+#  リポジトリ内の node_modules（WSL 側の検証環境等）には一切触れない。
 # ============================================================================
 set -uo pipefail
 
@@ -22,7 +29,9 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
   echo "pre-push: git リポジトリ直下で実行できませんでした" >&2; exit 1; }
 cd "$ROOT"
 
-SCRATCH="${PW_TEST_DIR:-${TMPDIR:-/tmp}/pw-test}"
+# テスト依存キャッシュの基点（PW_TEST_DIR で上書き可）。
+CACHE_BASE="${PW_TEST_DIR:-${HOME:-${TMPDIR:-/tmp}}/.cache/pw-fx-testdeps}"
+DEPDIR=""   # ensure_node_deps が実際のキャッシュ先を設定する
 FAILED=0
 red()   { printf '\033[31m%s\033[0m\n' "$1"; }
 green() { printf '\033[32m%s\033[0m\n' "$1"; }
@@ -45,22 +54,44 @@ detect_python() {
   printf ''
 }
 
-# --- jsdom / canvas をスクラッチに用意し NODE_PATH を張る ------------------
-ensure_node_deps() {
-  mkdir -p "$SCRATCH"
-  export NODE_PATH="$SCRATCH/node_modules"
-  local need=""
-  [ -d "$SCRATCH/node_modules/jsdom" ]  || need="$need jsdom"
-  [ -d "$SCRATCH/node_modules/canvas" ] || need="$need canvas"
-  if [ -n "$need" ]; then
-    printf '  jsdom/canvas を %s に導入中 (%s)...\n' "$SCRATCH" "${need# }"
-    ( cd "$SCRATCH" && npm i jsdom canvas --silent >/dev/null 2>&1 )
+# --- package-lock.json の sha256 先頭 12 桁を得る --------------------------
+lockfile_hash() {
+  local f="$ROOT/package-lock.json" h
+  [ -f "$f" ] || { echo "pre-push: package-lock.json が見つからない" >&2; return 1; }
+  if command -v sha256sum >/dev/null 2>&1; then
+    h=$(sha256sum "$f")
+  elif command -v shasum >/dev/null 2>&1; then
+    h=$(shasum -a 256 "$f")
+  elif command -v openssl >/dev/null 2>&1; then
+    h=$(openssl dgst -sha256 "$f")
+  else
+    echo "pre-push: sha256 を計算する手段が無い（sha256sum/shasum/openssl）" >&2
+    return 1
   fi
-  # canvas のネイティブバイナリ（napi prebuilt）が無ければ取得を試みる。
-  if [ -d "$SCRATCH/node_modules/canvas" ] && \
-     [ ! -f "$SCRATCH/node_modules/canvas/build/Release/canvas.node" ]; then
-    ( cd "$SCRATCH/node_modules/canvas" && \
-      node ../prebuild-install/bin.js -r napi >/dev/null 2>&1 )
+  # 出力形式は実装差があるため 64 桁 hex を抽出して先頭 12 桁を取る。
+  printf '%s\n' "$h" | grep -oiE '[0-9a-f]{64}' | head -1 | cut -c1-12
+}
+
+# --- jsdom / canvas を lockfile 駆動のキャッシュに用意し NODE_PATH を張る ---
+ensure_node_deps() {
+  local plat arch hash key
+  plat=$(node -p 'process.platform' 2>/dev/null) || plat=unknown
+  arch=$(node -p 'process.arch'     2>/dev/null) || arch=unknown
+  hash=$(lockfile_hash) || return 1
+  key="${plat}-${arch}-${hash}"
+  DEPDIR="$CACHE_BASE/$key"
+  export NODE_PATH="$DEPDIR/node_modules"
+
+  # canvas / jsdom が揃っていなければ（＝キャッシュ未構築 or lockfile 変更で
+  # 別キーになった）package.json / package-lock.json を持ち込んで npm ci する。
+  if [ ! -d "$DEPDIR/node_modules/canvas" ] || [ ! -d "$DEPDIR/node_modules/jsdom" ]; then
+    printf '  テスト依存を構築中: %s\n' "$DEPDIR"
+    mkdir -p "$DEPDIR" || return 1
+    cp "$ROOT/package.json" "$ROOT/package-lock.json" "$DEPDIR/" || return 1
+    # canvas の prebuilt ネイティブバイナリ取得のため install スクリプトを有効化。
+    # （repo の .npmrc は ignore-scripts=true だが、キャッシュ先には持ち込まず
+    #   CLI フラグで明示的に上書きする。）
+    ( cd "$DEPDIR" && npm ci --ignore-scripts=false >/dev/null 2>&1 ) || return 1
   fi
   node -e "require('jsdom'); require('canvas').createCanvas(2,2).getContext('2d')" \
     >/dev/null 2>&1
@@ -74,8 +105,8 @@ if command -v node >/dev/null 2>&1; then ok "node: $(node --version)"; else
   fail "node が見つからない"; fi
 
 if [ "$FAILED" -eq 0 ]; then
-  if ensure_node_deps; then ok "jsdom / canvas（$SCRATCH に隔離）"; else
-    fail "jsdom / canvas を用意できなかった（NODE_PATH=$NODE_PATH）"; fi
+  if ensure_node_deps; then ok "jsdom / canvas（${DEPDIR} に隔離）"; else
+    fail "jsdom / canvas を用意できなかった（NODE_PATH=${NODE_PATH:-未設定}）"; fi
 fi
 
 # 前提が崩れているならここで打ち切り（誤検知で push を通さないため）。

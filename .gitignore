@@ -6,6 +6,9 @@ Thumbs.db
 __pycache__/
 *.pyc
 
+# npm（テスト依存の検証環境。フックは自前スクラッチを使うため repo には置かない）
+node_modules/
+
 # Claude Code local settings (per-user, not repo-shared)
 .claude/settings.local.json
 

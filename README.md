@@ -40,6 +40,8 @@ OFF→ライト→+影→全部 の4段階切替、Bキー/DoFボタンで被写
 `node tools/test_fx.js`（描画15+項目・低SANスイープ negative test）／
 `node tools/test_fx_foghorn.js`（foghorn版）
 
+**push 前チェック**（任意・推奨）: `ln -s ../../tools/pre-push.sh .git/hooks/pre-push` を一度張ると、push 前に `build_fx.py all` の再現性と上記6テストの ALL PASS を自動検査し、失敗時は push を中止します。
+
 > 派生元: 本リポジトリは [`perceptive-world-cthulhu`](https://github.com/piperendervt-glitch/perceptive-world-cthulhu) の複製に FX層を追加したものです。
 
 ## シナリオ2「霧笛の鳴る町」

@@ -24,11 +24,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   key('ok'); await sleep(800);
   for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
   chk('マップ開始', S.scene === 'map');
+  chk('マップ移動バナー用の現在フロアを追跡', (await (async()=>{await sleep(200);return A.lastMapKey;})()) === S.mapKey, A.lastMapKey);
   chk('ズームUIが表示される', w.document.getElementById('zoom').style.display === 'flex');
   // 司書の机(スポット'1')の隣へ → ズームインで「古語」発見
   const findSpot = id => { const m = S.map.m; for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(id); if (x >= 0) return [x, y]; } return null; };
   const [s1x, s1y] = findSpot('1');
   T.setPos(s1x, s1y + 1); await sleep(200);
+  await sleep(300);
+  chk('隣接時にしょうてん窓へスポット名が出る', w.document.getElementById('zlvlN').textContent === '司書の机',
+    w.document.getElementById('zlvlN').textContent);
   T.zin(); await sleep(600);
   chk('注視深度1で「古語」を発見', A.found.includes('古語'), A.found.join(','));
   chk('ズーム倍率が上がっている', A.zoom > 1.5, A.zoom.toFixed(2));
@@ -48,6 +52,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('バッチでエッジ発火 → 施錠書棚(8)のLOD+1', A.lod['8'] === lodBefore + 1, `${lodBefore}→${A.lod['8']}`);
   chk('波紋が登録される', A.ripples.length > 0, A.ripples.length + '件');
   chk('通知文が出る', A.note.length > 0, A.note);
+  chk('通知に因果の語ペアが併記される', A.notePair === '「古語」×「禁帯出」', A.notePair);
   // 同じエッジは再発火しない
   T.batch(); await sleep(50);
   chk('同一エッジは再発火しない', A.lod['8'] === lodBefore + 1);

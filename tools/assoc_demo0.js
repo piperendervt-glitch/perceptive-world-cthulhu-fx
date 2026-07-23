@@ -17,7 +17,9 @@ const ASSOC = {
   // 画面レイアウト定数（キャンバス座標）。帯が重ならないよう縦に住み分ける:
   //   HUD(DOM,上端) / 名札 y4-26 / 通知 y36-52 / シーン本体 / 刻印語 y168-190 / 発見語(DOM,下端)
   ui: { nameY: 16, noteY: 40, wordY: 168 },
+  lastMapKey: '', mapBannerT: -9999,
 };
+const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' };
 
 // --- 連想ミニツリー（ハードコード・Demo 0用） --------------------------------
 // spots: スポットid → 深度ごとの隠し語（depth1 は素で見える。depth2+ はLODが必要）
@@ -64,7 +66,10 @@ function _assocUI() {
   const n = document.getElementById('zlvlN');
   if (ASSOC.focus) {
     n.textContent = ASSOC.depth + '/' + _zoomCap(ASSOC.focus);
-  } else n.textContent = '0';
+  } else {
+    const adj = _zoomableSpot();
+    n.textContent = adj ? (adj.id === '@foe' ? '敵' : SPOT[adj.id].name) : '—';
+  }
   const wl = document.getElementById('wordsList');
   if (!ASSOC.found.length) wl.textContent = '—';
   else {
@@ -143,6 +148,7 @@ function _assocBatch() {
     if (!ASSOC.found.includes(a) || !ASSOC.found.includes(b)) continue;
     ASSOC.fired.add(key);
     ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
+    ASSOC.notePair = '「' + a + '」×「' + b + '」';
     // 対象スポットの位置を全マップから探して波紋を登録
     for (const [mk, rowsName] of [['f1', 'F1'], ['b1', 'B1'], ['b2', 'B2']]) {
       const m = (typeof MAPS !== 'undefined' && MAPS[mk]) ? MAPS[mk].m : null;
@@ -366,6 +372,28 @@ globalThis.FX_DOF_OVERRIDE = () => ASSOC.depth > 0 ? { fy: 104, band: 108, fall:
 globalThis.FX_PREPOST = function () {
   const now = S.tick;
   const inBattle = S.scene === 'battle';
+  // マップ名の可読化: フロア移動を検知してバナー、非注視時は常時ラベル（y=nameY の「いまの場所」枠）
+  if (!inBattle && S.mapKey !== ASSOC.lastMapKey) {
+    if (ASSOC.lastMapKey) ASSOC.mapBannerT = now;   // 初回ロードはバナー抑制
+    ASSOC.lastMapKey = S.mapKey;
+  }
+  const mapName = ASSOC_MAP_NAMES[S.mapKey];
+  if (!inBattle && mapName && ASSOC.depth === 0) {
+    g.save(); g.font = '9px DotGothic16, monospace'; g.textAlign = 'center';
+    const mw2 = g.measureText(mapName).width + 14;
+    g.fillStyle = 'rgba(6,8,16,.55)'; g.fillRect(128 - mw2 / 2, ASSOC.ui.nameY - 9, mw2, 13);
+    g.fillStyle = 'rgba(200,214,255,.75)'; g.fillText(mapName, 128, ASSOC.ui.nameY + 1);
+    g.restore();
+    const bt = now - ASSOC.mapBannerT;
+    if (bt >= 0 && bt < 140) {                       // 移動直後の大バナー（約2.3秒）
+      const ba = bt < 20 ? bt / 20 : (bt > 110 ? (140 - bt) / 30 : 1);
+      g.save(); g.font = 'bold 15px DotGothic16, monospace'; g.textAlign = 'center';
+      g.fillStyle = 'rgba(4,6,12,' + (.75 * ba).toFixed(2) + ')'; g.fillRect(48, 92, 160, 26);
+      g.strokeStyle = 'rgba(200,168,74,' + (.8 * ba).toFixed(2) + ')'; g.strokeRect(48.5, 92.5, 159, 25);
+      g.fillStyle = 'rgba(255,236,190,' + ba.toFixed(2) + ')'; g.fillText(mapName, 128, 110);
+      g.restore();
+    }
+  }
   // 波紋（対象スポットから拡がる輪・マップのみ）
   ASSOC.ripples = ASSOC.ripples.filter(r => now - r.t0 < 150);
   if (!inBattle) for (const r of ASSOC.ripples) {
@@ -426,16 +454,21 @@ globalThis.FX_PREPOST = function () {
       }
     }
   }
-  // 通知テキスト（数秒で消える）
-  if (ASSOC.note && now - (ASSOC.noteT || 0) < 260) {
+  // 通知テキスト（数秒で消える）。エッジ発火時は1行目に因果の語ペアを併記
+  if (ASSOC.note && now - (ASSOC.noteT || 0) < 300) {
     g.save();
-    const na = Math.min(1, (260 - (now - ASSOC.noteT)) / 60);
-    const TY = ASSOC.ui.noteY;
+    const na = Math.min(1, (300 - (now - ASSOC.noteT)) / 60);
+    const TY = ASSOC.ui.noteY, two = !!ASSOC.notePair;
     g.font = '9px DotGothic16, monospace'; g.textAlign = 'center';
-    g.fillStyle = 'rgba(6,8,16,' + (0.8 * na).toFixed(2) + ')'; g.fillRect(28, TY - 10, 200, 14);
-    g.fillStyle = 'rgba(255,232,160,' + na.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, TY + 1);
+    g.fillStyle = 'rgba(6,8,16,' + (0.8 * na).toFixed(2) + ')';
+    g.fillRect(24, TY - 10, 208, two ? 27 : 14);
+    g.fillStyle = 'rgba(255,232,160,' + na.toFixed(2) + ')';
+    if (two) {
+      g.fillStyle = 'rgba(255,214,120,' + na.toFixed(2) + ')'; g.fillText(ASSOC.notePair, 128, TY + 1);
+      g.fillStyle = 'rgba(255,236,190,' + na.toFixed(2) + ')'; g.fillText(ASSOC.note, 128, TY + 14);
+    } else g.fillText(ASSOC.note, 128, TY + 1);
     g.restore();
-  } else if (ASSOC.note && now - ASSOC.noteT >= 260) ASSOC.note = '';
+  } else if (ASSOC.note && now - ASSOC.noteT >= 300) { ASSOC.note = ''; ASSOC.notePair = ''; }
 };
 
 // --- 灯りのLOD連動: LODが上がったスポットは常時明るく ---------------------------

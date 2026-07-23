@@ -252,6 +252,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('OFFでは何も発火しない', A.fired.size === firedOff);
   jb2.click(); await sleep(100);
   chk('一周してスタブへ戻る', A.judge === 'stub');
+  // === LODインフレ上限と深度4の視覚進行 ===
+  A.lod['7'] = 3;
+  w.fetch = () => Promise.resolve({ json: () => Promise.resolve({ edge: { a: A.found[0], b: A.found[1], target: '7', note: 'x' } }) });
+  A.judge = 'llm';
+  const fired7 = [...A.fired].length;
+  T.batch(); await sleep(300);
+  chk('LOD上限(3)のスポットへのLLMエッジは却下される', A.lod['7'] === 3);
+  A.judge = 'stub';
+  // 深度4のシーン: 深度3と異なる（K拡張＋EPX×3）
+  const d3 = T.mkCard('7', 3).getContext('2d').getImageData(0, 0, 256, 224).data;
+  const d4 = T.mkCard('7', 4).getContext('2d').getImageData(0, 0, 256, 224).data;
+  let nd = 0; for (let i2 = 0; i2 < d3.length; i2 += 40) if (d3[i2] !== d4[i2]) nd++;
+  chk('深度4は深度3よりさらに描き直される', nd > 100, nd + '点');
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

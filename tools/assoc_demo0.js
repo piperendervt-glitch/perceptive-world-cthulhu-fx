@@ -280,9 +280,10 @@ function _resonantSpots() {
 
 // --- 疑似バッチ（30秒周期の共起判定） ------------------------------------------
 function _edgeFired(a, b) { return ASSOC.fired.has(a + '|' + b) || ASSOC.fired.has(b + '|' + a); }
+const ASSOC_LOD_MAX = 3;                       // LODインフレ上限（しょうてん最大 4/4）
 function _fireEdge(a, b, target, msg) {
   ASSOC.fired.add(a + '|' + b);
-  ASSOC.lod[target] = (ASSOC.lod[target] || 0) + 1;
+  ASSOC.lod[target] = Math.min(ASSOC_LOD_MAX, (ASSOC.lod[target] || 0) + 1);
   ASSOC.grewUnseen[target] = true;
   ASSOC.notePair = '「' + a + '」×「' + b + '」';
   for (const mk of ['f1', 'b1', 'b2']) {
@@ -313,6 +314,7 @@ function _llmValidate(e) {
   if (!ASSOC.found.includes(a) || !ASSOC.found.includes(b)) return 'unknown word';
   if (!SPOT[target]) return 'unknown spot';
   if (_edgeFired(a, b)) return 'already fired';
+  if ((ASSOC.lod[target] || 0) >= ASSOC_LOD_MAX) return 'lod cap';   // 同一箇所への注ぎ込み過多を抑止
   return { a, b, target, note: (typeof e.note === 'string' ? e.note.replace(/\s+/g, ' ').slice(0, 40) : '') };
 }
 function _llmJudge() {
@@ -411,8 +413,8 @@ function _makeScene(id, depth) {
   const q = c.getContext('2d'); q.imageSmoothingEnabled = false;
   // 3) ピクセルアート細分化: 深度1=32グリッド(EPX×1)、深度2以降=64グリッド(EPX×2)。
   //    「寄るほど絵の実解像度が上がる」— 形が細ドットで鮮明になり、輪郭陰影が加わる
-  const K = [0, 16, 20, 28][depth] || 28;                  // 画面上のスプライト総寸/16
-  const passes = depth >= 2 ? 2 : 1;
+  const K = [0, 16, 20, 28, 36][depth] || 36;              // 画面上のスプライト総寸/16
+  const passes = depth >= 4 ? 3 : (depth >= 2 ? 2 : 1);    // 深度4は128グリッド（さらに細分）
   let fine = px16, n = 16;
   for (let p2 = 0; p2 < passes; p2++) { fine = _epx(fine, n, n); n *= 2; }
   const fcv = document.createElement('canvas'); fcv.width = n; fcv.height = n;
@@ -448,7 +450,7 @@ function _makeScene(id, depth) {
   _contourShade(q, fine, n, x0, y0, cell);
   // 3b) 表面の細かい傷（深度2+）: 物体マスク内に「溝の影＋反射光」の対を刻む
   if (depth >= 2) {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 22 + depth * 8; i++) {             // 寄るほど傷が読める
       const gx = (rnd() * n) | 0, gy = (rnd() * n) | 0;
       if (!isObj((gy * n + gx) * 4)) continue;
       const sx2 = x0 + gx * cell + rnd() * cell, sy2 = y0 + gy * cell + rnd() * cell;
@@ -481,11 +483,21 @@ function _makeScene(id, depth) {
   for (let i = 0; i < 18; i++) { q.fillStyle = 'rgba(255,240,210,' + (.05 + rnd() * .08).toFixed(3) + ')'; q.fillRect(rnd() * 256 | 0, rnd() * 224 | 0, 1, 1); }
   // 5) 名札（上）と深度の語（下・刻印）。ポスト処理でブルームが乗る前提の金色
   const NY = ASSOC.ui.nameY, WY = ASSOC.ui.wordY;
+  const FLAVORS = [
+    'ここには、まだ意味が結ばれていない。',
+    '目を凝らす。木目と傷だけが、静かに深い。',
+    '何かが宿る余地だけが、ある。',
+  ];
   q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
   const nw2 = q.measureText(SPOT[id].name).width + 16;
   q.fillStyle = 'rgba(8,6,3,.6)'; q.fillRect(128 - nw2 / 2, NY - 10, nw2, 14);
   q.fillStyle = 'rgba(255,232,160,.9)'; q.fillText(SPOT[id].name, 128, NY + 1);
   const w = ((ASSOC_TREE.spots[id] || {}).words || {})[depth];
+  if (!w && depth >= 2) {                                  // 語の無い深度: 空洞を正直に示す
+    q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
+    const fl2 = FLAVORS[(id.charCodeAt(0) + depth) % FLAVORS.length];
+    q.fillStyle = 'rgba(200,190,170,.55)'; q.fillText(fl2, 128, WY + 14);
+  }
   if (w) {
     q.font = 'bold 15px DotGothic16, monospace';
     const tw = q.measureText(w).width + 22;

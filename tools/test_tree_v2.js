@@ -1,0 +1,72 @@
+// tools/test_tree_v2.js — 本格ツリー「名無しの都市の写し」の配線テスト（stacks-assoc.html）
+// 機構の網羅は test_assoc.js（フィクスチャ）が担い、ここでは v2 固有の契約だけを見る
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+const target = process.argv[2] || path.join(__dirname, '..', 'stacks-assoc.html');
+const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
+let html = fs.readFileSync(target, 'utf8');
+html = html.replace(ANCHOR, ANCHOR +
+  "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},get KIND(){return ASSOC_KIND;},onKey,"
+  + "zin:_zoomIn,zout:_zoomOut,checkSets:_checkSets,reach:_treeReachability,go:(k,x,y)=>loadMap(k,x,y,'down'),"
+  + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
+const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
+const w = dom.window;
+let pageErrors = 0;
+w.addEventListener('error', e => { pageErrors++; console.error('PAGE ERROR:', e.message); });
+const log = []; let fails = 0;
+const chk = (n, c, note) => { log.push((c ? 'PASS ' : 'FAIL ') + n + (note ? `  [${note}]` : '')); if (!c) { fails++; process.exitCode = 1; } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(60); } return fn(); };
+(async () => {
+  await sleep(1200);
+  const T = w.__T, S = T.S, A = T.ASSOC;
+  const key = k => { T.onKey(k, true); T.onKey(k, false); };
+  key('ok'); await sleep(800);
+  for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
+  chk('マップ開始', S.scene === 'map');
+  // v2ツリーが注入されている
+  chk('v2ツリーが有効（断片・水が祭壇③）', T.TREE.spots['A'] && T.TREE.spots['A'].words[3] === '断片・水');
+  chk('系統マップが構築される', T.KIND['увは 読めない'] === 'd' && T.KIND['封じの一句'] === 's' && T.KIND['断片・声'] === 'h');
+  chk('ランタイム到達可能性も合格', T.reach(T.TREE).unreachable.length === 0);
+  // 危険語: 発見でSANチェックが走り、SANが減り得る＋神話値+1（ダイアログを進めて確認）
+  const findSpot = id => { const m = S.map.m; for (let y = 0; y < m.length; y++) { const x = m[y].indexOf(id); if (x >= 0) return [x, y]; } return null; };
+  T.go('b2', 2, 2); await sleep(400);
+  const [ax, ay] = findSpot('A');
+  T.setPos(ax, ay + 1); await sleep(250);
+  const san0 = S.san, myth0 = S.mythos;
+  A.lod['A'] = 1;                              // 深度2（彼らの祀り方=危険）を解禁
+  T.zin(); await sleep(300); T.zin(); await sleep(600);
+  chk('危険語を発見する', A.found.includes('彼らの祀り方'));
+  // sanCheck はダイス演出→ダイアログ。「続ける」まで送る
+  await until(() => S.scene === 'dialogue' || S.san < san0 || S.mythos > myth0, 4000);
+  for (let i = 0; i < 4; i++) { key('ok'); await sleep(350); }
+  const sanMoved = await until(() => S.mythos === myth0 + 1, 4000);
+  chk('危険語で神話値が上がる（SANチェック接続）', sanMoved, `SAN ${san0}→${S.san} 神話 ${myth0}→${S.mythos}`);
+  T.zout(); T.zout(); await sleep(300);
+  // 封印セット完成 → sealReady と通知
+  for (const w2 of ['欠けた一句', '封じの一句', '白紙の最終頁']) if (!A.found.includes(w2)) A.found.push(w2);
+  T.checkSets(); await sleep(100);
+  chk('封印語完集で sealReady', A.sealReady === true);
+  // 石扉を注視 → 封印エンディング開幕 → Zで解除
+  const [gx, gy] = findSpot('9');
+  T.setPos(gx, gy + 1); await sleep(250);
+  T.zin(); await sleep(200);
+  const opened = await until(() => !!A.ending, 5000);
+  chk('石扉注視でノーマルエンド開幕', opened && A.ending.type === 'seal');
+  const ready = await until(() => A.ending && A.ending.ready, 20000);
+  chk('エンディング本文が流れ切る', ready);
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
+  await sleep(200);
+  chk('Zで夜明けへ（解除・記録）', A.ending === null && A.endingSeen === 'seal');
+  // 三片完集（正気維持）→ トゥルー予約
+  for (const w2 of ['断片・水', '断片・石', '断片・声']) if (!A.found.includes(w2)) A.found.push(w2);
+  A.endingSeen = null; T.checkSets(); await sleep(100);
+  chk('三片完集でトゥルーが予約される', A.endingType === 'true' && A.endingAt > 0);
+  const trueOpen = await until(() => A.ending && A.ending.type === 'true', 6000);
+  chk('トゥルーエンド開幕', trueOpen);
+  chk('全工程でページエラーなし', pageErrors === 0);
+  console.log(log.join('\n'));
+  console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');
+  process.exit(fails ? 1 : 0);
+})();

@@ -35,6 +35,16 @@ OFF→ライト→+影→全部 の4段階切替、Bキー/DoFボタンで被写
 共通コアは `tools/fx_core.js`、ビルドは `python3 tools/build_fx.py all`。
 設計・検証記録・調整履歴は [`docs/FX_DESIGN.md`](docs/FX_DESIGN.md)。
 
+**連想シナリオの著述（Demo 3: 名無しの都市の写し）**:
+シナリオは `design/assoc-tree-stacks.yaml`（語＋系統＋エッジ＋登山道コメント）で著述する。
+変更したら契約検証つきコンパイルで JSON を再生成し、ビルドに注入する:
+```
+python3 tools/tree_compile.py       # 要 pyyaml。契約4項(到達可能性/危険語なし到達/近道/整合)を検証
+python3 tools/build_fx.py assoc     # stacks-assoc.html へ注入（assoc-test はミニツリー固定）
+```
+語の系統: n=通常 / s=封印(完集でノーマルエンド) / d=危険(発見時SANチェック) / h=隠し(三片でトゥルー)。
+機構テストは stacks-assoc-test.html（ミニツリー）で回り、本格ツリーは test_tree_v2.js が検査する。
+
 **連想デモ（Demo 2: ローカルLLM判定）**:
 `stacks-assoc.html` の左側「判定」ボタンで スタブ→LLM→OFF を切替。LLMモードは
 サイドカー経由でローカル Ollama に連想判定を委ねる（接続不可時はスタブへ自動劣化）:

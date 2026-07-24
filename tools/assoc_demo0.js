@@ -31,7 +31,19 @@ const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫
 // --- 連想ミニツリー（ハードコード・Demo 0用） --------------------------------
 // spots: スポットid → 深度ごとの隠し語（depth1 は素で見える。depth2+ はLODが必要）
 // edges: [語A, 語B, 対象スポット, 通知文]  … 両方発見済みで発火し対象LOD+1
-const ASSOC_TREE = {
+const ASSOC_KIND = {};                        // 語 → 系統 n=通常 s=封印 d=危険 h=隠し
+const _kindOf = w => ASSOC_KIND[w] || 'n';
+const ASSOC_TREE = (typeof ASSOC_TREE_DATA !== 'undefined') ? (function () {
+  // ビルド注入されたツリー（design/assoc-tree-stacks.yaml → tree_compile.py → JSON）
+  const t = { spots: {}, edges: ASSOC_TREE_DATA.edges };
+  for (const id in ASSOC_TREE_DATA.spots) {
+    const src2 = ASSOC_TREE_DATA.spots[id].words || {}, ws = {};
+    for (const d in src2) { ws[d] = src2[d].t; ASSOC_KIND[src2[d].t] = src2[d].k; }
+    t.spots[id] = { words: ws };
+  }
+  return t;
+})() : {
+  // テストフィクスチャ: ミニツリー（機構テストはこちらで回る。恒久保存）
   spots: {
     '1': { words: { 1: '古語' } },                       // 司書の机(F1)
     '2': { words: { 1: '禁帯出' } },                     // 目録カード棚(F1)
@@ -287,6 +299,7 @@ function _assocSaveData() {
     assoc: {
       found: [...ASSOC.found], lod: { ...ASSOC.lod }, fired: [...ASSOC.fired],
       grewUnseen: { ...ASSOC.grewUnseen }, focusWord: ASSOC.focusWord, judge: ASSOC.judge,
+      sealReady: !!ASSOC.sealReady, endingSeen: ASSOC.endingSeen || null,
     },
   });
 }
@@ -301,6 +314,8 @@ function _assocApply(d) {
   ASSOC.fired = new Set(d.assoc.fired); ASSOC.grewUnseen = { ...d.assoc.grewUnseen };
   ASSOC.focusWord = d.assoc.focusWord || null;
   if (d.assoc.judge) ASSOC.judge = d.assoc.judge;
+  ASSOC.sealReady = !!d.assoc.sealReady; ASSOC.endingSeen = d.assoc.endingSeen || null;
+  ASSOC.ending = null; ASSOC.endingAt = 0;
   _resetZoom(); ASSOC.ripples.length = 0; ASSOC.note = ''; ASSOC.notePair = '';
   _cardCache.clear();                          // LOD変化でシーンが変わり得るため作り直し
   loadMap(gm.mapKey, gm.px, gm.py, gm.dir || 'down');
@@ -374,6 +389,9 @@ function _zoomIn() {
     else { ASSOC.fx = s.x; ASSOC.fy = s.y; }
   }
   ASSOC.depth++;
+  if (ASSOC.sealReady && ASSOC.focus === '9' && !ASSOC.ending && !ASSOC.endingAt) {
+    ASSOC.endingAt = S.tick + 90; ASSOC.endingType = 'seal';
+  }
   delete ASSOC.grewUnseen[ASSOC.focus];       // 覗いた時点で「未確認の成長」は鎮まる
   ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 7;
   // 語の発見（この深度に語があり未発見なら。敵にはない）
@@ -382,9 +400,47 @@ function _zoomIn() {
     ASSOC.found.push(w);
     ASSOC.note = '「' + w + '」を見つけた';
     ASSOC.noteT = S.tick;
+    if (_kindOf(w) === 'd') {
+      // 危険語: 原初の種族の記事。正規のSANチェックで裁く（深いほど重い）
+      const loss = ASSOC.depth >= 3 ? [1, 6] : [1, 4];
+      sanCheck({ loss, label: '禁断の記述' }, '読んでしまった',
+        '「' + w + '」——人類以前の何かについての記述だ。理解できてしまうことが、恐ろしい。',
+        () => { gainMythos(1); });
+    }
+    _checkSets();
   }
   _assocUI();
 }
+// --- 結末セットの判定: 封印語完集＝ノーマル解禁 / 隠し語(三片)完集＋正気＝トゥルー ---
+function _wordsOfKind(k) { return Object.keys(ASSOC_KIND).filter(w2 => ASSOC_KIND[w2] === k); }
+function _checkSets() {
+  const has = ws => ws.length > 0 && ws.every(w2 => ASSOC.found.includes(w2));
+  if (!ASSOC.sealReady && has(_wordsOfKind('s'))) {
+    ASSOC.sealReady = true;
+    ASSOC.note = '封じの一句が完成した——石扉の前で、刻める。'; ASSOC.noteT = S.tick;
+  }
+  if (!ASSOC.ending && !ASSOC.endingAt && has(_wordsOfKind('h'))) {
+    if (S.san > 0 && !S.indefinite) {
+      ASSOC.endingAt = S.tick + 150;           // 一拍おいて真エンドへ
+      ASSOC.endingType = 'true';
+      ASSOC.note = '三つの断片が呼応している。名が、結ばれようとしている。'; ASSOC.noteT = S.tick;
+    } else {
+      ASSOC.note = '断片は揃った。だが器のほうが、もう保たない。'; ASSOC.noteT = S.tick;
+    }
+  }
+}
+const ASSOC_ENDINGS = {
+  seal: { title: '夜明けの静寂', lines: [
+    '白紙の頁は、白紙のまま。',
+    '封じの一句が石扉に刻まれ、冷たい呼気が薄れていく。',
+    '都市の〈本当の名前〉を、あなたは知らない。',
+    '知らないまま、朝の光の中へ出る。謎は残った。だが、あなたも残った。'] },
+  true: { title: '無名の読者', lines: [
+    '三つの断片が結び合い、名より古いものの〈本当の名前〉が流れ込んでくる。',
+    '引き換えに——自分の名を思い出そうとして、そこに何も無いことに気づく。',
+    '何のためにここへ来たのか。誰が帰りを待っているのか。',
+    '全てを知っていて、自分のことだけを知らない誰かが、夜明けの書庫を出て行く。'] },
+};
 function _zoomOut() {
   if (ASSOC.depth <= 0) return;
   ASSOC.depth--;
@@ -399,6 +455,12 @@ document.getElementById('zoomIn').addEventListener('click', e => { e.stopPropaga
 document.getElementById('zoomOut').addEventListener('click', e => { e.stopPropagation(); _zoomOut(); });
 addEventListener('keydown', e => {
   if (e.repeat) return;
+  if (ASSOC.ending && ASSOC.ending.ready && (e.key === 'z' || e.key === 'Z' || e.key === 'Enter')) {
+    ASSOC.endingSeen = ASSOC.ending.type; ASSOC.ending = null;
+    ASSOC.note = '（記録は残っている。この夜を続けて歩き回れる）'; ASSOC.noteT = S.tick;
+    return;
+  }
+  if (ASSOC.ending) return;
   if (e.key === '+' || e.key === ';') _zoomIn();
   if (e.key === '-') _zoomOut();
 });
@@ -652,6 +714,19 @@ function _makeScene(id, depth) {
     const fl2 = FLAVORS[(id.charCodeAt(0) + depth) % FLAVORS.length];
     q.fillStyle = 'rgba(200,190,170,.55)'; q.fillText(fl2, 128, WY + 14);
   }
+  // 「写された自分」: 交換が進むほど（発見語数・神話値）、刻印に自分についての記述が混じる。
+  // 読める。明らかに自分のことだ。なのに、その記憶を辿ると欠落している。
+  const SELF_LINES = [
+    'この筆跡は——あなたのものに、似ている。',
+    '生まれた土地の名が写っている。読める。思い出せない。',
+    'あなたを待つ誰かの呼び名がある。誰のことか、分からない。',
+  ];
+  const prog2 = ASSOC.found.length + S.mythos * 2;
+  if (depth >= 2 && prog2 >= 8 && ((id.charCodeAt(0) * 7 + depth * 13 + ASSOC.found.length * 31) % 3) === 0) {
+    q.font = '9px DotGothic16, monospace'; q.textAlign = 'center';
+    q.fillStyle = 'rgba(150,170,220,.6)';
+    q.fillText(SELF_LINES[(id.charCodeAt(0) + ASSOC.found.length) % SELF_LINES.length], 128, WY - 8 < 20 ? 20 : WY - 8);
+  }
   if (w) {
     q.font = 'bold 15px DotGothic16, monospace';
     const tw = q.measureText(w).width + 22;
@@ -849,6 +924,36 @@ globalThis.FX_PREPOST = function () {
       }
     }
   }
+  // エンディング: 予約時刻に達したら開幕。全画面暗転→表題→本文→Zで夜明けへ
+  if (!ASSOC.ending && ASSOC.endingAt && now >= ASSOC.endingAt) {
+    ASSOC.ending = { type: ASSOC.endingType, t0: now };
+    ASSOC.endingAt = 0; _resetZoom();
+  }
+  if (ASSOC.ending) {
+    const E = ASSOC_ENDINGS[ASSOC.ending.type], et = now - ASSOC.ending.t0;
+    const dark = Math.min(.94, et / 60);
+    g.save();
+    g.fillStyle = 'rgba(2,3,8,' + dark.toFixed(2) + ')'; g.fillRect(0, 0, 256, 224);
+    g.textAlign = 'center';
+    if (et > 50) {
+      g.font = 'bold 16px DotGothic16, monospace';
+      g.fillStyle = 'rgba(255,232,170,' + Math.min(1, (et - 50) / 40).toFixed(2) + ')';
+      g.fillText('—— ' + E.title + ' ——', 128, 46);
+    }
+    g.font = '9px DotGothic16, monospace';
+    E.lines.forEach((ln, i) => {
+      const la = Math.min(1, Math.max(0, (et - 90 - i * 55) / 45));
+      if (la > 0) { g.fillStyle = 'rgba(214,220,238,' + la.toFixed(2) + ')'; g.fillText(ln, 128, 84 + i * 22); }
+    });
+    const doneAt = 90 + E.lines.length * 55 + 30;
+    if (et > doneAt) {
+      g.fillStyle = 'rgba(160,170,200,' + (.5 + .3 * Math.sin(now * .1)).toFixed(2) + ')';
+      g.fillText('Z ── 夜明けへ', 128, 204);
+      ASSOC.ending.ready = true;
+    }
+    g.restore();
+    return;                                    // エンディング中は他の描画を止める
+  }
   // 通知テキスト（数秒で消える）。エッジ発火時は1行目に因果の語ペアを併記
   if (ASSOC.note && now - (ASSOC.noteT || 0) < 300) {
     g.save();
@@ -893,5 +998,5 @@ draw = function () {
   if ((S.tick & 15) === 0) _assocUI();
 };
 const _tryMoveOrig = tryMove;
-tryMove = function (dir) { if (ASSOC.depth > 0) return; _tryMoveOrig(dir); };
+tryMove = function (dir) { if (ASSOC.depth > 0 || ASSOC.ending) return; _tryMoveOrig(dir); };
 // ============================== ASSOC層ここまで ================================

@@ -11,7 +11,7 @@
 #       （git diff --exit-code -- *-fx.html stacks-assoc.html）
 #       → 生成物 stacks-fx.html / cthulhu-fx.html / stacks-assoc.html が
 #         ソース（base HTML＋fx_core.js＋アダプタ）と一致していることを保証。
-#    2. FX/連想まわりの 6 テストが全て ALL PASS
+#    2. FX/連想まわりの 7 テストが全て ALL PASS
 #
 #  リポジトリを汚さないため jsdom / canvas はリポジトリ外のキャッシュに隔離する。
 #  キャッシュは「プラットフォーム × lockfile 内容」ごとに分ける:
@@ -150,7 +150,7 @@ fi
 
 # --- 1. ビルド再現性 -------------------------------------------------------
 echo "== 1. ビルド再現性（build_fx.py all）=="
-BUILT_GLOB='*-fx.html stacks-assoc.html'
+BUILT_GLOB='*-fx.html stacks-assoc.html stacks-assoc-test.html'
 if ! $PY tools/build_fx.py all >/dev/null 2>&1; then
   fail "build_fx.py all の実行に失敗"
 else
@@ -184,6 +184,7 @@ run_test "test_stacks.js stacks-assoc.html"  tools/test_stacks.js stacks-assoc.h
 run_test "test_fx.js"                        tools/test_fx.js
 run_test "test_fx_foghorn.js"                tools/test_fx_foghorn.js
 run_test "test_assoc.js"                     tools/test_assoc.js
+run_test "test_tree_v2.js"                   tools/test_tree_v2.js
 
 echo
 if [ "$FAILED" -eq 0 ]; then

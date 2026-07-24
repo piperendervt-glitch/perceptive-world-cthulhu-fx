@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
-const target = process.argv[2] || path.join(__dirname, '..', 'stacks-assoc.html');
+// 機構テストはミニツリー版フィクスチャで回す（本格ツリーの契約は test_tree_v2.js が担当）
+const target = process.argv[2] || path.join(__dirname, '..', 'stacks-assoc-test.html');
 const ANCHOR = "initMaps(); bindTouch(); show('title'); loop();";
 let html = fs.readFileSync(target, 'utf8');
 html = html.replace(ANCHOR, ANCHOR +

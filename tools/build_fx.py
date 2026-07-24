@@ -12,9 +12,14 @@ TARGETS = {
     'foghorn': dict(base='cthulhu.html', adapter='fx_adapter_foghorn.js', out='cthulhu-fx.html',
                     title=None),
     'assoc':   dict(base='stacks.html',  adapter='fx_adapter_stacks.js',  out='stacks-assoc.html',
+                    extra='assoc_demo0.js', tree='design/assoc-tree-stacks.json',
+                    title=('探索主体シナリオ / SANチェックは1d100',
+                           '名無しの都市の写し / ＋で注視・読み方が結末を決める（V:FX B:DoF G:グラフ）')),
+    # テストフィクスチャ: ツリーデータ非注入 → モジュール内蔵のミニツリーで動く
+    'assoc-test': dict(base='stacks.html', adapter='fx_adapter_stacks.js', out='stacks-assoc-test.html',
                     extra='assoc_demo0.js',
                     title=('探索主体シナリオ / SANチェックは1d100',
-                           '連想デモ0 / ＋で注視・連想が世界を育てる（V:FX B:DoF）')),
+                           '連想テストフィクスチャ（ミニツリー）')),
 }
 def build(name):
     t = TARGETS[name]
@@ -23,6 +28,9 @@ def build(name):
     core = open(os.path.join(HERE, 'fx_core.js'), encoding='utf-8').read()
     assert ANCHOR in base, f"anchor not found in {t['base']}"
     parts = adapter + "\n" + core
+    if t.get('tree'):
+        tree_json = open(os.path.join(ROOT, t['tree']), encoding='utf-8').read().strip()
+        parts = "const ASSOC_TREE_DATA = " + tree_json + ";\n" + parts
     if t.get('extra'):
         parts += "\n" + open(os.path.join(HERE, t['extra']), encoding='utf-8').read()
     out = base.replace(ANCHOR, parts + "\n" + ANCHOR)

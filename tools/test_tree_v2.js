@@ -111,7 +111,8 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   for (const w2 of ['断片・水', '断片・石', '断片・声']) if (!A.found.includes(w2)) A.found.push(w2);
   A.endingSeen = null; T.checkSets(); await sleep(100);
   chk('三片完集でトゥルーが予約される', A.endingType === 'true' && A.endingAt > 0);
-  const trueOpen = await until(() => A.ending && A.ending.type === 'true', 6000);
+  // 開幕遅延150tickは遅いrAF下で6〜10秒相当になるため長めに待つ
+  const trueOpen = await until(() => A.ending && A.ending.type === 'true', 20000);
   chk('トゥルーエンド開幕', trueOpen);
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));

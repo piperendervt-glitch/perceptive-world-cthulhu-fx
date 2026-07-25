@@ -48,6 +48,23 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   for (const w2 of ['欠けた一句', '封じの一句', '白紙の最終頁']) if (!A.found.includes(w2)) A.found.push(w2);
   T.checkSets(); await sleep(100);
   chk('封印語完集で sealReady', A.sealReady === true);
+  // エンディングはダイアログ中には開幕しない（渋滞防止）
+  A.endingAt = S.tick + 1; A.endingType = 'seal';
+  S.scene = 'dialogue'; await sleep(500);
+  chk('ダイアログ中はエンディングが開幕しない', !A.ending);
+  S.scene = 'map'; await sleep(500);
+  chk('マップへ戻ると開幕する', !!A.ending && A.ending.type === 'seal');
+  chk('結末種別ラベルを持つ', /ノーマルエンド/.test((w.eval('ASSOC_ENDINGS').seal.tier || '')));
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
+  // ↑まだ ready でないため解除されないはず
+  await sleep(150);
+  chk('本文表示前はZで閉じない', !!A.ending);
+  const r0 = await until(() => A.ending && A.ending.ready, 20000);
+  chk('本文が流れ切る', r0);
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
+  await sleep(200);
+  chk('Zで解除', A.ending === null);
+  A.endingSeen = null;
   // 石扉を注視 → 封印エンディング開幕 → Zで解除
   const [gx, gy] = findSpot('9');
   T.setPos(gx, gy + 1); await sleep(250);

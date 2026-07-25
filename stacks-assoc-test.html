@@ -1480,6 +1480,12 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   const z = document.getElementById('zoom');
   z.style.display = 'flex';
   document.getElementById('zlvlLbl').textContent = 'しょうてん';
+  const ah = document.createElement('div');
+  ah.id = 'actHint'; ah.className = 'win';
+  ah.style.cssText = 'position:absolute;right:3%;top:24%;z-index:6;display:none;'
+    + 'font-size:clamp(9px,2.2vmin,12px);padding:4px 8px;color:#cfd8f0;';
+  ah.innerHTML = '<span style="color:#ffd97a">Z</span> 手で調べる ／ <span style="color:#ffd97a">＋</span> 目で読む';
+  document.getElementById('screen').appendChild(ah);
   const panel = document.createElement('div');
   panel.id = 'wordsPanel'; panel.className = 'win';
   panel.style.cssText = 'position:absolute;left:3%;bottom:4%;z-index:6;display:block;'
@@ -1737,6 +1743,8 @@ function _assocUI() {
   if (jb) jb.textContent = ASSOC.judge === 'off' ? '判定:OFF'
     : (ASSOC.judge === 'stub' ? '判定:スタブ' : (ASSOC.llmDown ? '判定:LLM(切断→スタブ)' : '判定:LLM'));
   const n = document.getElementById('zlvlN');
+  const ah = document.getElementById('actHint');
+  if (ah) ah.style.display = (S.scene === 'map' && !ASSOC.focus && _zoomableSpot()) ? 'block' : 'none';
   if (ASSOC.focus) {
     n.textContent = ASSOC.depth + '/' + _zoomCap(ASSOC.focus);
   } else {
@@ -1827,12 +1835,12 @@ function _checkSets() {
   }
 }
 const ASSOC_ENDINGS = {
-  seal: { title: '夜明けの静寂', lines: [
+  seal: { title: '夜明けの静寂', tier: '結末② ── ノーマルエンド', lines: [
     '白紙の頁は、白紙のまま。',
     '封じの一句が石扉に刻まれ、冷たい呼気が薄れていく。',
     '都市の〈本当の名前〉を、あなたは知らない。',
     '知らないまま、朝の光の中へ出る。謎は残った。だが、あなたも残った。'] },
-  true: { title: '無名の読者', lines: [
+  true: { title: '無名の読者', tier: '結末③ ── トゥルーエンド', lines: [
     '三つの断片が結び合い、名より古いものの〈本当の名前〉が流れ込んでくる。',
     '引き換えに——自分の名を思い出そうとして、そこに何も無いことに気づく。',
     '何のためにここへ来たのか。誰が帰りを待っているのか。',
@@ -2322,7 +2330,7 @@ globalThis.FX_PREPOST = function () {
     }
   }
   // エンディング: 予約時刻に達したら開幕。全画面暗転→表題→本文→Zで夜明けへ
-  if (!ASSOC.ending && ASSOC.endingAt && now >= ASSOC.endingAt) {
+  if (!ASSOC.ending && ASSOC.endingAt && now >= ASSOC.endingAt && S.scene === 'map') {
     ASSOC.ending = { type: ASSOC.endingType, t0: now };
     ASSOC.endingAt = 0; _resetZoom();
   }
@@ -2336,6 +2344,9 @@ globalThis.FX_PREPOST = function () {
       g.font = 'bold 16px DotGothic16, monospace';
       g.fillStyle = 'rgba(255,232,170,' + Math.min(1, (et - 50) / 40).toFixed(2) + ')';
       g.fillText('—— ' + E.title + ' ——', 128, 46);
+      g.font = '9px DotGothic16, monospace';
+      g.fillStyle = 'rgba(170,182,214,' + Math.min(1, (et - 70) / 40).toFixed(2) + ')';
+      if (et > 70) g.fillText(E.tier, 128, 62);
     }
     g.font = '9px DotGothic16, monospace';
     E.lines.forEach((ln, i) => {

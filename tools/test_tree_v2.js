@@ -107,8 +107,15 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
   await sleep(200);
   chk('Zで夜明けへ（解除・記録）', A.ending === null && A.endingSeen === 'seal');
-  // 三片完集（正気維持）→ トゥルー予約
+  // 三片完集＋正気維持（前提を明示的に設定）→ トゥルー予約
   for (const w2 of ['断片・水', '断片・石', '断片・声']) if (!A.found.includes(w2)) A.found.push(w2);
+  // else枝（器が保たない側）を先に見る: 一度 endingAt が立つと _checkSets は素通りするため、
+  // 予約前のこの位置でしか観測できない。
+  S.indefinite = true; A.note = ''; T.checkSets(); await sleep(100);
+  chk('正気が保たないとトゥルーは予約されない', A.endingAt === 0 && A.endingType !== 'true',
+    `at=${A.endingAt} type=${A.endingType}`);
+  chk('代わりに器が保たない旨が語られる', /もう保たない/.test(A.note || ''), A.note);
+  S.indefinite = false; S.san = Math.max(S.san, 1);   // 前提「正気維持」を明示（RNG非依存化）
   A.endingSeen = null; T.checkSets(); await sleep(100);
   chk('三片完集でトゥルーが予約される', A.endingType === 'true' && A.endingAt > 0);
   // 開幕遅延150tickは遅いrAF下で6〜10秒相当になるため長めに待つ

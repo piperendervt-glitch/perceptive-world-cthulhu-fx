@@ -22,6 +22,7 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   await sleep(1200);
   const T = w.__T, S = T.S, A = T.ASSOC;
   const key = k => { T.onKey(k, true); T.onKey(k, false); };
+  const clr = async () => { for (let i = 0; i < 10 && S.scene === 'dialogue'; i++) { key('ok'); await sleep(170); } };
   key('ok'); await sleep(800);
   for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
   chk('マップ開始', S.scene === 'map');
@@ -34,9 +35,11 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   T.go('b2', 2, 2); await sleep(400);
   const [ax, ay] = findSpot('A');
   T.setPos(ax, ay + 1); await sleep(250);
-  const san0 = S.san, myth0 = S.mythos;
   A.lod['A'] = 1;                              // 深度2（彼らの祀り方=危険）を解禁
-  T.zin(); await sleep(300); T.zin(); await sleep(600);
+  T.zin(); await sleep(300); await clr();      // 統一: 初回注視で祭壇の調査イベントが走る
+  chk('統一: 注視が調査を実行する（S.usedに記録）', S.used.has('A'));
+  const san0 = S.san, myth0 = S.mythos;        // 基準は調査イベント後・危険語の前に取る
+  T.zin(); await sleep(600);
   chk('危険語を発見する', A.found.includes('彼らの祀り方'));
   // sanCheck はダイス演出→ダイアログ。「続ける」まで送る
   await until(() => S.scene === 'dialogue' || S.san < san0 || S.mythos > myth0, 4000);
@@ -68,8 +71,12 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   // 石扉を注視 → 封印エンディング開幕 → Zで解除
   const [gx, gy] = findSpot('9');
   T.setPos(gx, gy + 1); await sleep(250);
-  T.zin(); await sleep(200);
-  const opened = await until(() => !!A.ending, 5000);
+  // 統一ショートカット: Zキーでも注視が始まる
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
+  await sleep(400);
+  chk('Zキーで注視が始まる（統一ショートカット）', A.focus === '9' && A.depth === 1);
+  await clr();                                  // 石扉の調査ダイアログを消化 → エンディング解禁
+  const opened = await until(() => !!A.ending, 6000);
   chk('石扉注視でノーマルエンド開幕', opened && A.ending.type === 'seal');
   const ready = await until(() => A.ending && A.ending.ready, 20000);
   chk('エンディング本文が流れ切る', ready);

@@ -87,7 +87,7 @@ for (const k in ASSOC_TREE.spots) ASSOC.lod[k] = 0;
   ah.id = 'actHint'; ah.className = 'win';
   ah.style.cssText = 'position:absolute;right:3%;top:24%;z-index:6;display:none;'
     + 'font-size:clamp(9px,2.2vmin,12px);padding:4px 8px;color:#cfd8f0;';
-  ah.innerHTML = '<span style="color:#ffd97a">Z</span> 手で調べる ／ <span style="color:#ffd97a">＋</span> 目で読む';
+  ah.innerHTML = '<span style="color:#ffd97a">＋ / Z</span> 注視して調べる';
   document.getElementById('screen').appendChild(ah);
   const panel = document.createElement('div');
   panel.id = 'wordsPanel'; panel.className = 'win';
@@ -397,6 +397,13 @@ function _zoomIn() {
     else { ASSOC.fx = s.x; ASSOC.fy = s.y; }
   }
   ASSOC.depth++;
+  // ── システム統一: 注視が「調べる」の唯一の入口 ──
+  // 深度1到達で従来のZ調べ（物語イベント・SANチェック・手掛かり）を自動実行する。
+  // 例外: 最奥'B' は investigate が最終決戦(finale)のため、観察(注視)と決着(Z)を分ける。
+  if (ASSOC.depth === 1 && ASSOC.focus !== '@foe' && ASSOC.focus !== 'B'
+      && S.scene === 'map' && !S.used.has(ASSOC.focus) && typeof investigate === 'function') {
+    investigate(ASSOC.focus);
+  }
   if (ASSOC.sealReady && ASSOC.focus === '9' && !ASSOC.ending && !ASSOC.endingAt) {
     ASSOC.endingAt = S.tick + 90; ASSOC.endingType = 'seal';
   }
@@ -463,6 +470,13 @@ document.getElementById('zoomIn').addEventListener('click', e => { e.stopPropaga
 document.getElementById('zoomOut').addEventListener('click', e => { e.stopPropagation(); _zoomOut(); });
 addEventListener('keydown', e => {
   if (e.repeat) return;
+  // 統一ショートカット: マップ上でスポットに隣接してZ → 注視して調べる（＋と同一動作）
+  if (!ASSOC.ending && (e.key === 'z' || e.key === 'Z') && S.scene === 'map'
+      && ASSOC.depth === 0 && _zoomableSpot()) {
+    e.stopImmediatePropagation(); e.preventDefault();
+    _zoomIn();
+    return;
+  }
   if (ASSOC.ending && ASSOC.ending.ready && (e.key === 'z' || e.key === 'Z' || e.key === 'Enter')) {
     ASSOC.endingSeen = ASSOC.ending.type; ASSOC.ending = null;
     ASSOC.note = '（記録は残っている。この夜を続けて歩き回れる）'; ASSOC.noteT = S.tick;
@@ -1005,6 +1019,10 @@ const _assocBaseDraw = draw;
 draw = function () {
   _assocBaseDraw();   // 描画本体は FX_PREPOST 経由（ポスト処理より前）で行われる
   if (ASSOC.focus === '@foe' && S.scene !== 'battle') _resetZoom();   // 戦闘終了で即時復帰
+  if (ASSOC.focus && ASSOC.focus !== '@foe') {
+    if (S.scene === 'battle') _resetZoom();                            // 調査から戦闘へ移行した
+    else if (SPOT[ASSOC.focus] && SPOT[ASSOC.focus].map !== S.mapKey) _resetZoom();  // ワープ等
+  }
   if (S.scene === 'map' && S.tick - ASSOC.lastBatch >= ASSOC.batchEvery) { ASSOC.lastBatch = S.tick; _assocBatch(); }
   if ((S.tick & 15) === 0) _assocUI();
 };

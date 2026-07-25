@@ -23,6 +23,7 @@ const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now(
   await sleep(1200);
   const T = w.__T, S = T.S, A = T.ASSOC;
   const key = k => { T.onKey(k, true); T.onKey(k, false); };
+  const clr = async () => { for (let i = 0; i < 10 && S.scene === 'dialogue'; i++) { key('ok'); await sleep(170); } };
   key('ok'); await sleep(800);
   for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
   chk('マップ開始', S.scene === 'map');
@@ -44,10 +45,11 @@ const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now(
   chk('LOD不足では深度2に進めない', A.depth === 1, 'depth=' + A.depth);
   T.zout(); await sleep(400);
   chk('ズームアウトで通常視点へ', A.depth === 0 && A.focus === null);
+  await clr();                                    // 統一システム: 初回注視の調査ダイアログを読み終える
   // 目録カード棚('2')で「禁帯出」→ エッジ[古語,禁帯出→'8']の発火をバッチで確認
   const [s2x, s2y] = findSpot('2');
   T.setPos(s2x, s2y + 1); await sleep(200);
-  T.zin(); await sleep(400); T.zout(); await sleep(300);
+  T.zin(); await sleep(400); await clr(); T.zout(); await sleep(300);
   chk('2語目「禁帯出」を発見', A.found.includes('禁帯出'));
   // 共鳴: 焦点語「古語」→ e1両語済(→対象'8')・e2相方「深夜の署名」未発見(→その在処'5')が応える
   A.focusWord = '古語';
@@ -69,7 +71,7 @@ const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now(
   T.setPos(s1x, s1y + 1); await sleep(200);
   T.zin(); await sleep(300);
   chk('覗くとフラグが消える', !A.grewUnseen['1']);
-  T.zout(); await sleep(300);
+  T.zout(); await sleep(300); await clr();
   // マップ入場の残響: フラグ付きスポットのあるフロアに入ると波紋が予約される
   A.grewUnseen['3'] = true;
   const nR = A.ripples.length;
@@ -86,14 +88,14 @@ const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now(
   A.lod['3'] = 1;
   const [s3x, s3y] = findSpot('3');
   T.setPos(s3x, s3y + 1); await sleep(200);
-  T.zin(); await sleep(300); T.zin(); await sleep(600);
+  T.zin(); await sleep(300); await clr(); T.zin(); await sleep(600);
   chk('LOD1のスポットは深度2まで寄れる', A.depth === 2, 'depth=' + A.depth);
   chk('深度2で第二の語「潮の匂い」を発見', A.found.includes('潮の匂い'), A.found.join(','));
-  T.zout(); T.zout(); await sleep(300);
+  T.zout(); T.zout(); await sleep(300); await clr();
   // 注視カード: キャッシュが生成され、静止時の画面にカードの画素がそのまま出ている（=再拡大していない）
   chk('注視カードがキャッシュされている', T.cards.size >= 2, T.cards.size + '枚');
   T.setPos(s1x, s1y + 1); await sleep(200);
-  T.zin(); await sleep(1500);                       // ズーム完了まで待つ
+  T.zin(); await sleep(700); await clr(); await sleep(800);   // ズーム完了まで待つ（初回調査は消化）
   const card = T.mkCard('1', 1);
   const cvctx = w.document.getElementById('cv').getContext('2d');
   // フルブリード検証: FXなし(mode0)でシーン四隅にも絵がある（旧カードの黒レターボックスでない）
@@ -164,6 +166,7 @@ const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now(
   const nWords = A.found.length;
   T.zin(); await sleep(500);
   chk('未登録スポットもズーム可能（祭壇等の同型）', A.focus === '4' && A.depth === 1);
+  await clr();
   chk('未登録スポットでは語は増えない', A.found.length === nWords);
   T.zin(); await sleep(100);
   chk('未登録スポットの上限は1', A.depth === 1);

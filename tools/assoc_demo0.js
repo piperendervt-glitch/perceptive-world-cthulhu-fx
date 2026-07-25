@@ -33,14 +33,26 @@ const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫
 // edges: [語A, 語B, 対象スポット, 通知文]  … 両方発見済みで発火し対象LOD+1
 const ASSOC_KIND = {};                        // 語 → 系統 n=通常 s=封印 d=危険 h=隠し
 const ASSOC_FTEXT = {};                       // 語 → 発見文（調査の流れに続く一文）
+const ASSOC_REQ = {};                         // 語 → 進行条件 'flag:x'|'clue:x'|'used:x'
+const ASSOC_GATE = {};                        // 語 → 条件未達時のゲート文
 const _kindOf = w => ASSOC_KIND[w] || 'n';
+function _reqMet(w) {
+  const r = ASSOC_REQ[w]; if (!r) return true;
+  const i = r.indexOf(':'), k = r.slice(0, i), v = r.slice(i + 1);
+  if (k === 'flag') return S.flags.has(v);
+  if (k === 'clue') return S.clues.has(v);
+  if (k === 'used') return S.used.has(v);
+  return true;
+}
 const ASSOC_TREE = (typeof ASSOC_TREE_DATA !== 'undefined') ? (function () {
   // ビルド注入されたツリー（design/assoc-tree-stacks.yaml → tree_compile.py → JSON）
   const t = { spots: {}, edges: ASSOC_TREE_DATA.edges };
   for (const id in ASSOC_TREE_DATA.spots) {
     const src2 = ASSOC_TREE_DATA.spots[id].words || {}, ws = {};
     for (const d in src2) { ws[d] = src2[d].t; ASSOC_KIND[src2[d].t] = src2[d].k;
-      if (src2[d].f) ASSOC_FTEXT[src2[d].t] = src2[d].f; }
+      if (src2[d].f) ASSOC_FTEXT[src2[d].t] = src2[d].f;
+      if (src2[d].req) ASSOC_REQ[src2[d].t] = src2[d].req;
+      if (src2[d].gf) ASSOC_GATE[src2[d].t] = src2[d].gf; }
     t.spots[id] = { words: ws };
   }
   return t;
@@ -413,7 +425,14 @@ function _zoomIn() {
   ASSOC.zoomTarget = [1, 2.5, 4.5, 7][ASSOC.depth] || 7;
   // 語の発見（この深度に語があり未発見なら。敵にはない）
   const w = ASSOC.focus === '@foe' ? null : ((ASSOC_TREE.spots[ASSOC.focus] || {}).words || {})[ASSOC.depth];
-  if (w && !ASSOC.found.includes(w)) {
+  if (w && !ASSOC.found.includes(w) && !_reqMet(w)) {
+    // ゲーム進行条件が未達: 語は取得できない。閉ざされている理由を一度だけ物語で示す
+    if (!ASSOC.gateShown) ASSOC.gateShown = new Set();
+    if (!ASSOC.gateShown.has(w)) {
+      ASSOC.gateShown.add(w);
+      ASSOC.pendingGateDlg = { id: ASSOC.focus, w };
+    }
+  } else if (w && !ASSOC.found.includes(w)) {
     ASSOC.found.push(w);
     // 発見は調査と同じ物語チャンネル（ダイアログ）で語る。
     // 深度1では調査ダイアログの後に続けて表示される（一つの流れとして読める）。
@@ -424,7 +443,14 @@ function _zoomIn() {
 }
 // 発見ダイアログ: シーンが空いた時点で表示。危険語は「……読む」を選んで初めてSANチェック
 function _flushWordDlg() {
-  if (!ASSOC.pendingWordDlg || S.scene !== 'map' || typeof dialogue !== 'function') return;
+  if (S.scene !== 'map' || typeof dialogue !== 'function') return;
+  if (ASSOC.pendingGateDlg) {
+    const gd = ASSOC.pendingGateDlg; ASSOC.pendingGateDlg = null;
+    dialogue(SPOT[gd.id] ? SPOT[gd.id].name : '？',
+      ASSOC_GATE[gd.w] || '……この先を読み取るには、まだ足りないものがある。');
+    return;
+  }
+  if (!ASSOC.pendingWordDlg) return;
   const { id, w, depth } = ASSOC.pendingWordDlg;
   ASSOC.pendingWordDlg = null;
   const f = ASSOC_FTEXT[w] || ('刻まれた語がある。〔' + w + '〕を書き留めた。');
@@ -645,7 +671,9 @@ function _contourShade(q, data, n, x0, y0, cell) {
 
 const _cardCache = new Map();
 function _makeScene(id, depth) {
-  const key = id + ':' + depth;
+  const wAt = ((ASSOC_TREE.spots[id] || {}).words || {})[depth];
+  const gated = wAt && !_reqMet(wAt);
+  const key = id + ':' + depth + (gated ? ':g' : '');
   if (_cardCache.has(key)) return _cardCache.get(key);
   // 1) 素材採取: タイル本来の描画をcv左上で一度実行し16x16を吸い出す
   //    （直後にシーンが全面を覆うため画面には見えない）
@@ -742,8 +770,12 @@ function _makeScene(id, depth) {
   const nw2 = q.measureText(SPOT[id].name).width + 16;
   q.fillStyle = 'rgba(8,6,3,.6)'; q.fillRect(128 - nw2 / 2, NY - 10, nw2, 14);
   q.fillStyle = 'rgba(255,232,160,.9)'; q.fillText(SPOT[id].name, 128, NY + 1);
-  const w = ((ASSOC_TREE.spots[id] || {}).words || {})[depth];
-  if (!w && depth >= 2) {                                  // 語の無い深度: 空洞を正直に示す
+  const w = gated ? null : ((ASSOC_TREE.spots[id] || {}).words || {})[depth];
+  if (gated) {
+    q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
+    q.fillStyle = 'rgba(190,180,165,.6)';
+    q.fillText(ASSOC_GATE[wAt] || '……まだ、読み取れない。', 128, WY + 14);
+  } else if (!w && depth >= 2) {                                  // 語の無い深度: 空洞を正直に示す
     q.font = '10px DotGothic16, monospace'; q.textAlign = 'center';
     const fl2 = FLAVORS[(id.charCodeAt(0) + depth) % FLAVORS.length];
     q.fillStyle = 'rgba(200,190,170,.55)'; q.fillText(fl2, 128, WY + 14);

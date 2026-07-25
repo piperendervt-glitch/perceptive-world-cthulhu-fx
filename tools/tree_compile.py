@@ -40,6 +40,14 @@ def main():
     if un2: errs.append(f'契約2 危険語なしで到達不能: {un2}')
     dtg = {e[2] for e in edges if kind.get(e[0]) == 'd' or kind.get(e[1]) == 'd'}
     if not {'9', 'A', 'B'} <= dtg: errs.append(f'契約3 危険近道不足: {dtg}')
+    # 契約5: req 構文（flag:|clue:|used: のみ）。ゲーム進行で満たせるかは実プレイ検証事項
+    badreq = []
+    for sid, sp in spots.items():
+        for d, e in (sp.get('words') or {}).items():
+            r = e.get('req')
+            if r and not (isinstance(r, str) and r.split(':', 1)[0] in ('flag', 'clue', 'used') and ':' in r):
+                badreq.append((e['t'], r))
+    if badreq: errs.append(f'契約5 req構文不正: {badreq}')
     dup = [w for w in set(allw) if allw.count(w) > 1]
     bad = [e for e in edges if e[2] not in spots or e[0] not in allw or e[1] not in allw]
     if dup or bad: errs.append(f'契約4 重複/未知参照: {dup} {bad}')

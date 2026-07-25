@@ -54,6 +54,23 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   }
   chk('危険語で神話値が上がる（SANチェック接続）', sanMoved, `SAN ${san0}→${S.san} 神話 ${myth0}→${S.mythos}`);
   T.zout(); T.zout(); await sleep(300);
+  // === 進行条件ゲート: 施錠書棚の語は callnum を得るまで取得できない ===
+  T.go('b1', 2, 2); await sleep(400);
+  const [hx, hy] = findSpot('8');
+  T.setPos(hx, hy + 1); await sleep(250);
+  A.lod['8'] = 1;                              // 深度2（写本の題）を水面上に
+  const f0 = A.found.length;
+  T.zin(); await sleep(300); await clr();      // 初回調査（施錠されている…）
+  T.zin(); await sleep(500); await clr();      // 深度2: ゲートされているはず
+  chk('進行条件未達では語を取得できない', !A.found.includes('写本の題'), A.found.slice(f0).join(','));
+  chk('ゲート文が一度提示される', A.gateShown && A.gateShown.has('写本の題'));
+  T.zout(); T.zout(); await sleep(300); await clr();
+  // 手掛かり callnum を得ると、同じ深度で取得できるようになる
+  S.clues.add('callnum');
+  T.zin(); await sleep(300); await clr(); T.zin(); await sleep(500); await clr();
+  chk('条件を満たすと同じ深度で取得できる', A.found.includes('写本の題'));
+  T.zout(); T.zout(); await sleep(300); await clr();
+  T.go('b2', 2, 2); await sleep(400);
   // 封印セット完成 → sealReady と通知
   for (const w2 of ['欠けた一句', '封じの一句', '白紙の最終頁']) if (!A.found.includes(w2)) A.found.push(w2);
   T.checkSets(); await sleep(100);

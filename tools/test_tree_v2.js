@@ -10,7 +10,8 @@ html = html.replace(ANCHOR, ANCHOR +
   "\nwindow.__T={get S(){return S;},get ASSOC(){return ASSOC;},get TREE(){return ASSOC_TREE;},get KIND(){return ASSOC_KIND;},onKey,"
   + "zin:_zoomIn,zout:_zoomOut,checkSets:_checkSets,reach:_treeReachability,go:(k,x,y)=>loadMap(k,x,y,'down'),"
   + "setPos:(x,y)=>{const p=S.player;p.x=p.tx=x;p.y=p.ty=y;p.fx=x*16;p.fy=y*16;p.moving=false;centerCam();}};");
-const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });
+// localStorage を有効にするため通常オリジンを与える（about:blank だと SecurityError）
+const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
 const w = dom.window;
 let pageErrors = 0;
 w.addEventListener('error', e => { pageErrors++; console.error('PAGE ERROR:', e.message); });
@@ -86,7 +87,7 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   // ↑まだ ready でないため解除されないはず
   await sleep(150);
   chk('本文表示前はZで閉じない', !!A.ending);
-  const r0 = await until(() => A.ending && A.ending.ready, 20000);
+  const r0 = await until(() => A.ending && A.ending.ready, 40000);
   chk('本文が流れ切る', r0);
   w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
   await sleep(200);
@@ -102,7 +103,7 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   await clr();                                  // 石扉の調査ダイアログを消化 → エンディング解禁
   const opened = await until(() => !!A.ending, 6000);
   chk('石扉注視でノーマルエンド開幕', opened && A.ending.type === 'seal');
-  const ready = await until(() => A.ending && A.ending.ready, 20000);
+  const ready = await until(() => A.ending && A.ending.ready, 40000);
   chk('エンディング本文が流れ切る', ready);
   w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'z' }));
   await sleep(200);
@@ -121,6 +122,29 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   // 開幕遅延150tickは遅いrAF下で6〜10秒相当になるため長めに待つ
   const trueOpen = await until(() => A.ending && A.ending.type === 'true', 20000);
   chk('トゥルーエンド開幕', trueOpen);
+  // === ループ骨格（v4）: メタ状態・忘却幕間・ヒント解禁・MP ===
+  chk('周回メタ状態が初期化される', A.meta && typeof A.meta.loop === 'number');
+  chk('MPが初期値から欠けている（12中8）', S.mp === 8 && S.mpMax === 12);
+  chk('HUDにMPが表示される', /MP 8\/12/.test(w.document.getElementById('prepN').textContent),
+    w.document.getElementById('prepN').textContent);
+  const hu = w.eval('_hintsUnlocked');
+  chk('ヒント閾値 1/3/5/7/9 の段階解禁', hu(0) === 0 && hu(1) === 1 && hu(2) === 1 && hu(3) === 2
+    && hu(5) === 3 && hu(7) === 4 && hu(9) === 5 && hu(20) === 5);
+  // 狂気の結末で周回が刻まれ、忘却の一文が添えられ、localStorageに永続する
+  const mad0 = A.meta.mad, loop0 = A.meta.loop;
+  w.eval("endGame('mad')"); await sleep(300);
+  chk('狂気の結末で周回メタが進む', A.meta.mad === mad0 + 1 && A.meta.loop === loop0 + 1);
+  chk('結末画面に忘却の幕間（魔法の発動）', /忘れることで、元に戻る魔法/.test(w.document.getElementById('overSub').textContent),
+    w.document.getElementById('overSub').textContent.slice(-40));
+  const persisted = JSON.parse(w.localStorage.getItem('pwcAssocLoop') || '{}');
+  chk('周回メタがlocalStorageへ永続', persisted.mad === mad0 + 1);
+  // 新しい周回でヒントメモが配達される（配達キュー→物語チャンネル）
+  S.scene = 'map'; A._memoBoot = false; A.meta.hintsSeen = 0;
+  w.eval('_deliverMemos.call(null)');
+  chk('解禁済みヒントが配達キューに載る', A.pendingMemos.length >= 1, A.pendingMemos.length + '枚');
+  const memoShown = await until(() => S.scene === 'dialogue', 3000);
+  chk('メモが物語チャンネルで届く', memoShown);
+  await clr();
   chk('全工程でページエラーなし', pageErrors === 0);
   console.log(log.join('\n'));
   console.log(fails ? `\n${fails} FAIL` : '\nALL PASS');

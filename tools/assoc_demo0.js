@@ -24,6 +24,36 @@ const ASSOC = {
   judgeUrl: 'http://127.0.0.1:8787',          // サイドカー（Demo 2）
   llmPending: false, llmDown: false,          // LLM往復中フラグ / 直近の接続失敗
   devLog: [],                                 // 開発者向け: 判定の採否履歴（直近20件）
+  pendingMemos: [],                           // 周回ヒントメモの配達キュー
+};
+ASSOC.meta = Object.assign({ loop: 0, mad: 0, seal: 0, hintsSeen: 0 }, _metaLoad());
+// MP: 忘却魔法の代価として、初期値から既に欠けている（プレイヤーはこれが初期値だと思う）
+if (S.mp === undefined) { S.mpMax = 12; S.mp = 8; }
+const _updateHudOrig = updateHud;
+updateHud = function () {
+  _updateHudOrig();
+  const el = document.getElementById('prepN');
+  if (el && S.mp !== undefined) el.textContent += ` ／ MP ${S.mp}/${S.mpMax}`;
+};
+updateHud();
+// 忘却の幕間: 狂気の結末で周回メタを刻み、結末画面に忘却の一文を添える
+const _endGameOrig = endGame;
+endGame = function (key) {
+  if (key === 'mad' && !ASSOC._looped) {
+    ASSOC._looped = true;
+    ASSOC.meta.mad++; ASSOC.meta.loop++;
+    // 何を読んで堕ちたかを記録（次周のメモが「どの行動が心を削るか」を教える材料になる）
+    const dws = ASSOC.found.filter(w2 => _kindOf(w2) === 'd');
+    if (dws.length) ASSOC.meta.lastBadCause = dws[dws.length - 1];
+    _metaSave();
+    // 忘却の幕間: 結末文へ差し込む（裏設定——忘却魔法の発動）
+    if (typeof ENDINGS !== 'undefined' && ENDINGS.mad && !ENDINGS.mad._loopPatched) {
+      ENDINGS.mad._loopPatched = true;
+      ENDINGS.mad.sub += '　……最後の正気で、Hは禁書のあの頁を開く。忘れることで、元に戻る魔法。'
+        + '視界が白む。何かを手放した感触だけが残り——そして朝、Hは初めて図書館の扉をくぐる。';
+    }
+  }
+  _endGameOrig(key);
 };
 function _devLog(entry) { entry.tick = S.tick; ASSOC.devLog.push(entry); if (ASSOC.devLog.length > 20) ASSOC.devLog.shift(); }
 const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫', b2: '地下二階' };
@@ -31,6 +61,35 @@ const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫
 // --- 連想ミニツリー（ハードコード・Demo 0用） --------------------------------
 // spots: スポットid → 深度ごとの隠し語（depth1 は素で見える。depth2+ はLODが必要）
 // edges: [語A, 語B, 対象スポット, 通知文]  … 両方発見済みで発火し対象LOD+1
+// ============ ループ構造（v4骨格）: 周回メタ状態・忘却幕間・ヒントメモ ============
+const ASSOC_META_KEY = 'pwcAssocLoop';
+function _metaLoad() { try { return JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(ASSOC_META_KEY)) || '{}'); } catch (e) { return {}; } }
+function _metaSave() { try { if (typeof localStorage !== 'undefined') localStorage.setItem(ASSOC_META_KEY, JSON.stringify(ASSOC.meta)); } catch (e) { } }
+// ヒント: バッドエンド（狂気）の累計 1/3/5/7/9 回で段階解禁（ユーザー確定仕様）
+const ASSOC_HINTS = [
+  { at: 1, text: '床にメモが落ちている。見覚えのない、急いた筆跡——\n「読みすぎるな。頁の奥の、彼らについての記述。あれを読むたび、心が減る。」' },
+  { at: 3, text: '棚の隙間にメモ。同じ筆跡だ——\n「欠けた一句。写せなかった頁。栓はまだ作れる。読まずに、集めろ。」' },
+  { at: 5, text: '書見台の下にメモ。少し、自分の字に似ている気がする。悪戯だろうか——\n「石扉は蓋だ。開けるな。刻め。」' },
+  { at: 7, text: 'メモ。この字に見覚えがある。認めたくないだけで——\n「この字に見覚えがあるか。私にはある。認めたくないだけだ。」' },
+  { at: 9, text: '几帳面に折られたメモ。もう、疑いようがない——\n「封じても、また此処に立っている。なら、出口は封印の外だ。探せ。書庫は、まだ全部を見せていない。」' },
+];
+function _hintsUnlocked(madCount) { return ASSOC_HINTS.filter(h => madCount >= h.at).length; }
+function _deliverMemos() {
+  // 新しい周回の開始時、未読の解禁ヒントを一枚ずつ物語チャンネルで届ける。
+  // 加えて、直前のバッドエンドの原因語があれば小ヒントとして添える（バッドエンドを
+  // 重ねるほど「どの行動が心を削るか」が分かっていく——ユーザー確定仕様）
+  ASSOC.pendingMemos = ASSOC.pendingMemos || [];
+  if (ASSOC.meta.lastBadCause) {
+    ASSOC.pendingMemos.push('挟まれていた紙片——\n「『' + ASSOC.meta.lastBadCause + '』。それを読んだ夜は、帰れなかった。」');
+    ASSOC.meta.lastBadCause = null;
+  }
+  const un = _hintsUnlocked(ASSOC.meta.mad);
+  if (un > ASSOC.meta.hintsSeen) {
+    ASSOC.pendingMemos.push(...ASSOC_HINTS.slice(ASSOC.meta.hintsSeen, un).map(h => h.text));
+    ASSOC.meta.hintsSeen = un;
+  }
+  _metaSave();
+}
 const ASSOC_KIND = {};                        // 語 → 系統 n=通常 s=封印 d=危険 h=隠し
 const ASSOC_FTEXT = {};                       // 語 → 発見文（調査の流れに続く一文）
 const ASSOC_REQ = {};                         // 語 → 進行条件 'flag:x'|'clue:x'|'used:x'
@@ -245,7 +304,9 @@ function _graphDraw() {
     if (rec) drawEdge(a, b, rec.target, 'fired', true);
   }
   // --- 判定ログ（直近5件） ---
-  q.fillStyle = '#8a93b8'; q.fillText('判定ログ（新しい順）:', 12, 384);
+  q.fillStyle = '#8a93b8';
+  q.fillText(`周回 ${ASSOC.meta.loop} ／ 狂気 ${ASSOC.meta.mad} ／ 封印 ${ASSOC.meta.seal} ／ ヒント ${ASSOC.meta.hintsSeen}/5`, 400, 384);
+  q.fillText('判定ログ（新しい順）:', 12, 384);
   ASSOC.devLog.slice(-5).reverse().forEach((e, i) => {
     q.fillStyle = e.ok ? (e.src === 'llm' ? '#c88cff' : '#ffc860') : '#e07070';
     const txt = e.ok ? `[${e.src}] ${e.a}×${e.b} → ${SPOT[e.target] ? SPOT[e.target].name : e.target}`
@@ -444,6 +505,10 @@ function _zoomIn() {
 // 発見ダイアログ: シーンが空いた時点で表示。危険語は「……読む」を選んで初めてSANチェック
 function _flushWordDlg() {
   if (S.scene !== 'map' || typeof dialogue !== 'function') return;
+  if (ASSOC.pendingMemos && ASSOC.pendingMemos.length && !ASSOC.pendingWordDlg && !ASSOC.pendingGateDlg) {
+    dialogue('拾ったメモ', ASSOC.pendingMemos.shift());
+    return;
+  }
   if (ASSOC.pendingGateDlg) {
     const gd = ASSOC.pendingGateDlg; ASSOC.pendingGateDlg = null;
     dialogue(SPOT[gd.id] ? SPOT[gd.id].name : '？',
@@ -487,7 +552,10 @@ const ASSOC_ENDINGS = {
     '白紙の頁は、白紙のまま。',
     '封じの一句が石扉に刻まれ、冷たい呼気が薄れていく。',
     '都市の〈本当の名前〉を、あなたは知らない。',
-    '知らないまま、朝の光の中へ出る。謎は残った。だが、あなたも残った。'] },
+    '知らないまま、朝の光の中へ出る。謎は残った。だが、あなたも残った。',
+    '', '—— クリア ——', '',
+    '……扉を出る瞬間、視界がわずかに白んだ気がした。',
+    '手放した何かの感触。だが、何を？　朝日が眩しくて、思い出せない。'] },
   true: { title: '無名の読者', tier: '結末③ ── トゥルーエンド', lines: [
     '三つの断片が結び合い、名より古いものの〈本当の名前〉が流れ込んでくる。',
     '引き換えに——自分の名を思い出そうとして、そこに何も無いことに気づく。',
@@ -516,6 +584,9 @@ addEventListener('keydown', e => {
     return;
   }
   if (ASSOC.ending && ASSOC.ending.ready && (e.key === 'z' || e.key === 'Z' || e.key === 'Enter')) {
+    if (ASSOC.ending.type === 'seal' && !ASSOC.ending.counted) {
+      ASSOC.meta.seal++; ASSOC.meta.loop++; _metaSave();
+    }
     ASSOC.endingSeen = ASSOC.ending.type; ASSOC.ending = null;
     ASSOC.note = '（記録は残っている。この夜を続けて歩き回れる）'; ASSOC.noteT = S.tick;
     return;
@@ -868,6 +939,7 @@ globalThis.FX_PREPOST = function () {
   const now = S.tick;
   const inBattle = S.scene === 'battle';
   // マップ名の可読化: フロア移動を検知してバナー、非注視時は常時ラベル（y=nameY の「いまの場所」枠）
+  if (!ASSOC._memoBoot && S.scene === 'map') { ASSOC._memoBoot = true; _deliverMemos(); }
   if (!inBattle && S.mapKey !== ASSOC.lastMapKey) {
     if (ASSOC.lastMapKey) ASSOC.mapBannerT = now;   // 初回ロードはバナー抑制
     ASSOC.lastMapKey = S.mapKey;

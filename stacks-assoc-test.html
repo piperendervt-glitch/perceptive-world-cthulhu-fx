@@ -1429,13 +1429,15 @@ const ASSOC_MAP_NAMES = { f1: '一階 閲覧室', b1: '地下一階 閉架書庫
 // spots: スポットid → 深度ごとの隠し語（depth1 は素で見える。depth2+ はLODが必要）
 // edges: [語A, 語B, 対象スポット, 通知文]  … 両方発見済みで発火し対象LOD+1
 const ASSOC_KIND = {};                        // 語 → 系統 n=通常 s=封印 d=危険 h=隠し
+const ASSOC_FTEXT = {};                       // 語 → 発見文（調査の流れに続く一文）
 const _kindOf = w => ASSOC_KIND[w] || 'n';
 const ASSOC_TREE = (typeof ASSOC_TREE_DATA !== 'undefined') ? (function () {
   // ビルド注入されたツリー（design/assoc-tree-stacks.yaml → tree_compile.py → JSON）
   const t = { spots: {}, edges: ASSOC_TREE_DATA.edges };
   for (const id in ASSOC_TREE_DATA.spots) {
     const src2 = ASSOC_TREE_DATA.spots[id].words || {}, ws = {};
-    for (const d in src2) { ws[d] = src2[d].t; ASSOC_KIND[src2[d].t] = src2[d].k; }
+    for (const d in src2) { ws[d] = src2[d].t; ASSOC_KIND[src2[d].t] = src2[d].k;
+      if (src2[d].f) ASSOC_FTEXT[src2[d].t] = src2[d].f; }
     t.spots[id] = { words: ws };
   }
   return t;
@@ -1810,18 +1812,28 @@ function _zoomIn() {
   const w = ASSOC.focus === '@foe' ? null : ((ASSOC_TREE.spots[ASSOC.focus] || {}).words || {})[ASSOC.depth];
   if (w && !ASSOC.found.includes(w)) {
     ASSOC.found.push(w);
-    ASSOC.note = '「' + w + '」を見つけた';
-    ASSOC.noteT = S.tick;
-    if (_kindOf(w) === 'd') {
-      // 危険語: 原初の種族の記事。正規のSANチェックで裁く（深いほど重い）
-      const loss = ASSOC.depth >= 3 ? [1, 6] : [1, 4];
-      sanCheck({ loss, label: '禁断の記述' }, '読んでしまった',
-        '「' + w + '」——人類以前の何かについての記述だ。理解できてしまうことが、恐ろしい。',
-        () => { gainMythos(1); });
-    }
+    // 発見は調査と同じ物語チャンネル（ダイアログ）で語る。
+    // 深度1では調査ダイアログの後に続けて表示される（一つの流れとして読める）。
+    ASSOC.pendingWordDlg = { id: ASSOC.focus, w, depth: ASSOC.depth };
     _checkSets();
   }
   _assocUI();
+}
+// 発見ダイアログ: シーンが空いた時点で表示。危険語は「……読む」を選んで初めてSANチェック
+function _flushWordDlg() {
+  if (!ASSOC.pendingWordDlg || S.scene !== 'map' || typeof dialogue !== 'function') return;
+  const { id, w, depth } = ASSOC.pendingWordDlg;
+  ASSOC.pendingWordDlg = null;
+  const f = ASSOC_FTEXT[w] || ('刻まれた語がある。〔' + w + '〕を書き留めた。');
+  if (_kindOf(w) === 'd') {
+    const loss = depth >= 3 ? [1, 6] : [1, 4];
+    dialogue(SPOT[id] ? SPOT[id].name : '？', f, [
+      { label: '……読む', go: () => sanCheck({ loss, label: '禁断の記述' }, '読んでしまった',
+          '理解できてしまうことが、恐ろしい。', () => { gainMythos(1); }) },
+    ]);
+  } else {
+    dialogue(SPOT[id] ? SPOT[id].name : '？', f);
+  }
 }
 // --- 結末セットの判定: 封印語完集＝ノーマル解禁 / 隠し語(三片)完集＋正気＝トゥルー ---
 function _wordsOfKind(k) { return Object.keys(ASSOC_KIND).filter(w2 => ASSOC_KIND[w2] === k); }
@@ -2415,6 +2427,7 @@ FXA.lights = function () {
 const _assocBaseDraw = draw;
 draw = function () {
   _assocBaseDraw();   // 描画本体は FX_PREPOST 経由（ポスト処理より前）で行われる
+  _flushWordDlg();
   if (ASSOC.focus === '@foe' && S.scene !== 'battle') _resetZoom();   // 戦闘終了で即時復帰
   if (ASSOC.focus && ASSOC.focus !== '@foe') {
     if (S.scene === 'battle') _resetZoom();                            // 調査から戦闘へ移行した

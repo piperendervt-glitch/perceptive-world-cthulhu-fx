@@ -23,7 +23,11 @@ const until = async (fn, ms = 2500) => { const t0 = Date.now(); while (Date.now(
   await sleep(1200);
   const T = w.__T, S = T.S, A = T.ASSOC;
   const key = k => { T.onKey(k, true); T.onKey(k, false); };
-  const clr = async () => { for (let i = 0; i < 10 && S.scene === 'dialogue'; i++) { key('ok'); await sleep(170); } };
+  const clr = async () => { for (let i = 0; i < 16; i++) {
+    if (S.scene === 'dialogue') { key('ok'); await sleep(170); continue; }
+    await sleep(180);                                    // 発見ダイアログの排出待ち
+    if (S.scene === 'map' && !A.pendingWordDlg) break;
+  } };
   key('ok'); await sleep(800);
   for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
   chk('マップ開始', S.scene === 'map');

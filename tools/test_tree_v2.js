@@ -22,7 +22,11 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   await sleep(1200);
   const T = w.__T, S = T.S, A = T.ASSOC;
   const key = k => { T.onKey(k, true); T.onKey(k, false); };
-  const clr = async () => { for (let i = 0; i < 10 && S.scene === 'dialogue'; i++) { key('ok'); await sleep(170); } };
+  const clr = async () => { for (let i = 0; i < 16; i++) {
+    if (S.scene === 'dialogue') { key('ok'); await sleep(170); continue; }
+    await sleep(180);                                    // 発見ダイアログの排出待ち
+    if (S.scene === 'map' && !A.pendingWordDlg) break;
+  } };
   key('ok'); await sleep(800);
   for (let i = 0; i < 6; i++) { if (S.scene !== 'map') { key('ok'); await sleep(220); } }
   chk('マップ開始', S.scene === 'map');
@@ -41,10 +45,13 @@ const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (Date.now(
   const san0 = S.san, myth0 = S.mythos;        // 基準は調査イベント後・危険語の前に取る
   T.zin(); await sleep(600);
   chk('危険語を発見する', A.found.includes('彼らの祀り方'));
-  // sanCheck はダイス演出→ダイアログ。「続ける」まで送る
-  await until(() => S.scene === 'dialogue' || S.san < san0 || S.mythos > myth0, 4000);
-  for (let i = 0; i < 4; i++) { key('ok'); await sleep(350); }
-  const sanMoved = await until(() => S.mythos === myth0 + 1, 4000);
+  // 発見ダイアログ「……読む」→ダイス演出→結果ダイアログ「続ける」まで押し切る
+  let sanMoved = false;
+  for (let i = 0; i < 30; i++) {
+    if (S.mythos > myth0) { sanMoved = true; break; }
+    if (S.scene === 'dialogue') key('ok');
+    await sleep(280);
+  }
   chk('危険語で神話値が上がる（SANチェック接続）', sanMoved, `SAN ${san0}→${S.san} 神話 ${myth0}→${S.mythos}`);
   T.zout(); T.zout(); await sleep(300);
   // 封印セット完成 → sealReady と通知

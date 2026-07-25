@@ -2543,6 +2543,161 @@ draw = function () {
 };
 const _tryMoveOrig = tryMove;
 tryMove = function (dir) { if (ASSOC.depth > 0 || ASSOC.ending) return; _tryMoveOrig(dir); };
+
+// ============================== Phase B: 隠された魔導書庫（B3）=================
+// 指示書: design/IMPL_ORDER_PHASE_B.md
+// 入口 'C' は B2 の壁の一枚。見た目は完全に壁（drawTile を wall 描画へ迂回）で、
+// プレイヤーへの唯一の手掛かりは隣接時にしょうてん窓が点くこと＝壁沿いを注意深く
+// 歩く「入念な探索」が、そのまま発見手段になる。
+// 開通フラグ vault は S.flags（＝周回内のゲーム状態）に置く。startGame() が
+// initMaps() を呼び直して B2 を B2_ROWS から作り直すため、周回リセットで入口は
+// 自動的に閉じ直る（ループ設計上、開通は毎周やり直しが正しい）。
+const VAULT_TILE = { x: 0, y: 4 };      // B2: 石扉'9'(3,4) と同じ行の、その左の壁
+const VAULT_ENTER = { x: 5, y: 7 };     // B3: 入場位置（＝B2へ戻る出口）
+const VAULT_RETURN = { x: 1, y: 4 };    // B2: 帰還位置（入口のすぐ内側の床）
+const B3_ROWS = [
+  "############",
+  "#..........#",
+  "#.D..E..F..#",
+  "#..........#",
+  "#....J.....#",
+  "#..........#",
+  "#.G......I.#",
+  "#....T.....#",
+  "############",
+];
+// 解禁条件: ①バッド(狂気)経験≥1 かつ ②封印(ノーマル)経験≥1 ＝③挑戦解禁段階。
+// 注: 指示書 §6 の meta.bads/meta.seals は既存実装の meta.mad/meta.seal を指す（§7報告参照）。
+function _vaultUnlocked() { return (ASSOC.meta.mad || 0) >= 1 && (ASSOC.meta.seal || 0) >= 1; }
+// B2 の行文字列そのものへ 'C' を植える。buildB2() は B2_ROWS を都度読むので、
+// 以後の initMaps()（＝新しい周回）でも入口は「閉じた壁」として必ず再生する。
+(function _plantVaultDoor() {
+  const r = B2_ROWS[VAULT_TILE.y];
+  B2_ROWS[VAULT_TILE.y] = r.slice(0, VAULT_TILE.x) + 'C' + r.slice(VAULT_TILE.x + 1);
+})();
+ASSOC_MAP_NAMES.b3 = '魔導書の書庫';
+const _initMapsOrig = initMaps;
+initMaps = function () {
+  _initMapsOrig();
+  MAPS.b3 = parseMap(B3_ROWS, 'b3', VAULT_ENTER.x, VAULT_ENTER.y, 'down');
+  MAPS.b3.warps = { [VAULT_ENTER.x + ',' + VAULT_ENTER.y]:
+    { to: 'b2', x: VAULT_RETURN.x, y: VAULT_RETURN.y, dir: 'up' } };
+};
+// 罠魔導書（配置は固定＝周回学習と噛ませるため乱数配置はしない）。
+// look は kind を推測できる微かな手掛かりを含むが、確定情報にはしない。
+const GRIMOIRES = [
+  { spot: 'D', title: '蠕虫の頌歌', kind: 'lethal',
+    look: '革表紙が脈打つように波打っている。留め金が——内側から開いている。',
+    open: '頁を開いた瞬間、喉が勝手に動いた。自分の声で、自分の知らない韻律が転がり出る。'
+      + '止められない。書架の影が起き上がり、H の名を、H より先に呼んだ。' },
+  { spot: 'E', title: '水底の祈祷書', kind: 'heavy',
+    look: '装丁が湿っている。この部屋は乾いているのに、頁の縁だけが膨れている。',
+    open: '塩の匂い。祈祷文は水位のように行を下げ、読み進むほど息が浅くなる。' },
+  { spot: 'F', title: '縫われた皮装の写本', kind: 'lethal',
+    look: '装丁の縫い目が粗い。一箇所だけ、糸が内側から緩めてある。',
+    open: '縫い目が解けた。開いた頁は鏡のように H を写し、写された方が先に頁をめくった。' },
+  { spot: 'G', title: '黒い沙の本', kind: 'heavy',
+    look: '小口から黒い砂が零れる。零れた分だけ、頁は減っていないように見える。',
+    open: '砂が指の間を落ちていく。落ちた砂が床で文字の形に並び、読めてしまう。' },
+  { spot: 'I', title: '頁のない目録', kind: 'dud',
+    look: '背表紙だけが立派で、厚みがやけに軽い。',
+    open: '中は白紙だった。……いや、白紙のままであることが、少しだけ不吉なだけだ。' },
+];
+const GRIMOIRE_BY_SPOT = {};
+for (const gr of GRIMOIRES) GRIMOIRE_BY_SPOT[gr.spot] = gr;
+Object.assign(SPOT, {
+  'C': { name: '壁の継ぎ目', map: 'b2',
+    states: [{ text: '石の目地が、ここだけ新しい。', once: false }] },
+  'J': { name: '写字台', map: 'b3',
+    states: [{ text: '写字台に、薄い手帳が開かれている。', once: false }] },
+});
+for (const gr of GRIMOIRES) {
+  SPOT[gr.spot] = { name: gr.title, map: 'b3', states: [{ text: gr.look, once: false }] };
+}
+// 解禁前の 'C' は「スポットとして存在しない」＝ただの壁として振る舞わせる。
+// _zoomableSpot は最初に見つかった隣接スポットを返すので、一時的に SPOT から
+// 外して走査させる（他の隣接スポットを取りこぼさないため）。
+const _zoomableSpotOrig = _zoomableSpot;
+_zoomableSpot = function () {
+  if (_vaultUnlocked()) return _zoomableSpotOrig();
+  const saved = SPOT['C']; delete SPOT['C'];
+  try { return _zoomableSpotOrig(); } finally { SPOT['C'] = saved; }
+};
+function _vaultOpen() {
+  S.flags.add('vault'); S.used.add('C');
+  const m = MAPS.b2;
+  m.m[VAULT_TILE.y][VAULT_TILE.x] = 'T';               // 通行可能な入口へ変える
+  m.warps[VAULT_TILE.x + ',' + VAULT_TILE.y] =
+    { to: 'b3', x: VAULT_ENTER.x, y: VAULT_ENTER.y, dir: 'down' };
+  _resetZoom();                                        // 注視先のタイルが消えたので戻す
+  spendTime(); updateHud();
+  dialogue('壁の継ぎ目', '石の目地が、ここだけ新しい。指で辿ると——冷たい風。'
+    + '押すと、壁が軋みながら奥へ開いた。');
+}
+function _grimoireOpen(gr) {
+  S.used.add(gr.spot); spendTime(); updateHud();
+  if (gr.kind === 'lethal') {                          // 誤詠唱＝即バッドエンド①
+    dialogue(gr.title, gr.open, [{ label: '……', go: () => endGame('mad') }]);
+    return;
+  }
+  if (gr.kind === 'heavy') {
+    sanCheck({ loss: [2, 10], label: '魔導書' }, gr.title, gr.open, () => { gainMythos(2); updateHud(); });
+    return;
+  }
+  dialogue(gr.title, gr.open);                          // dud: 実害なしのミスリード
+}
+function _scriptorium() {
+  if (S.used.has('J')) { dialogue('写字台', '手帳の頁は、もう写し取った。'); return; }
+  S.used.add('J'); S.clues.add('retain'); spendTime(); updateHud();
+  ASSOC.note = '〔記憶を保つ方法〕を書き留めた'; ASSOC.noteT = S.tick;
+  dialogue('写字台', '写字台に、薄い手帳が開かれたまま残されている。几帳面な、見覚えのある字。'
+    + '——忘却の中で、一つだけ記憶を保つ方法が書かれている。');
+}
+// 注視（＝調査の唯一の入口）と Z の両方がここを通る。
+const _investigateOrig = investigate;
+investigate = function (t) {
+  if (t === 'C') { if (_vaultUnlocked() && !S.flags.has('vault')) _vaultOpen(); return; }
+  const gr = GRIMOIRE_BY_SPOT[t];
+  if (gr) {                                             // 「やめておく」は完全無害
+    dialogue(gr.title, gr.look, [
+      { label: '……開く', go: () => _grimoireOpen(gr) },
+      { label: 'やめておく', go: () => { } },
+    ]);
+    return;
+  }
+  if (t === 'J') { _scriptorium(); return; }
+  _investigateOrig(t);
+};
+// 描画: 'C' は壁と完全に同一。書架と写字台は B3 用の絵を与える
+// （_makeScene は drawTile の出力を素材に採るので、注視シーンもこれで賄われる）。
+const _drawTileOrig = drawTile;
+drawTile = function (t, x, y, tk) {
+  if (t === 'C') { wall(x, y); return; }
+  if (GRIMOIRE_BY_SPOT[t]) {
+    floor(x, y); shelf(x, y);
+    if (!S.used.has(t) && (tk >> 4) % 2) { g.fillStyle = '#c8a84a'; g.fillRect(x + 7, y + 7, 2, 2); }
+    return;
+  }
+  if (t === 'J') {
+    floor(x, y);
+    g.fillStyle = '#4a3a2a'; g.fillRect(x + 1, y + 7, 14, 8);
+    g.fillStyle = S.used.has('J') ? '#6a6258' : '#d8d0b0'; g.fillRect(x + 4, y + 4, 8, 5);
+    g.fillStyle = '#3a352c'; g.fillRect(x + 8, y + 4, 1, 5);
+    return;
+  }
+  _drawTileOrig(t, x, y, tk);
+};
+// 解禁周回では、周回開始メモの末尾に入口のヒントを一度だけ足す。
+// 注: ASSOC_HINTS は「①の累計 1/3/5/7/9」で解禁される5段のため hintsSeen は /5 のまま
+// 使い、こちらは別の既読フラグ meta.vaultHint で管理する（§7報告参照）。
+const _deliverMemosOrig = _deliverMemos;
+_deliverMemos = function () {
+  _deliverMemosOrig();
+  if (_vaultUnlocked() && !ASSOC.meta.vaultHint) {
+    ASSOC.pendingMemos.push('メモの端に、走り書きが足されている——\n「石扉の左——目地の新しい壁を、深く。」');
+    ASSOC.meta.vaultHint = 1; _metaSave();
+  }
+};
 // ============================== ASSOC層ここまで ================================
 
 initMaps(); bindTouch(); show('title'); loop();

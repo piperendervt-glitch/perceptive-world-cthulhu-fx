@@ -11,7 +11,7 @@
 #       （git diff --exit-code -- *-fx.html stacks-assoc.html）
 #       → 生成物 stacks-fx.html / cthulhu-fx.html / stacks-assoc.html が
 #         ソース（base HTML＋fx_core.js＋アダプタ）と一致していることを保証。
-#    2. FX/連想まわりの 7 テストが全て ALL PASS
+#    2. FX/連想まわりの 8 テストが全て ALL PASS
 #
 #  リポジトリを汚さないため jsdom / canvas はリポジトリ外のキャッシュに隔離する。
 #  キャッシュは「プラットフォーム × lockfile 内容」ごとに分ける:
@@ -164,8 +164,8 @@ else
   fi
 fi
 
-# --- 2. テスト（6 本すべて ALL PASS）--------------------------------------
-echo "== 2. FX/連想テスト（6 本）=="
+# --- 2. テスト（8 本すべて ALL PASS）--------------------------------------
+echo "== 2. FX/連想テスト（8 本）=="
 run_test() {   # run_test <ラベル> <node 引数...>
   local label="$1"; shift
   # 解決シムを介して canvas/jsdom をキャッシュから読ませる。
@@ -185,6 +185,7 @@ run_test "test_fx.js"                        tools/test_fx.js
 run_test "test_fx_foghorn.js"                tools/test_fx_foghorn.js
 run_test "test_assoc.js"                     tools/test_assoc.js
 run_test "test_tree_v2.js"                   tools/test_tree_v2.js
+run_test "test_vault.js"                     tools/test_vault.js
 
 echo
 if [ "$FAILED" -eq 0 ]; then

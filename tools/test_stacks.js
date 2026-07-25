@@ -22,6 +22,7 @@ w.requestAnimationFrame = () => 0;
 const el = w.document.createElement('script');
 el.textContent = code + `
 ;window.__api={S,SPOT,ENDINGS,CLUE_TOTAL,F1_ROWS,B1_ROWS,B2_ROWS,MAPS,
+ B3_ROWS:(typeof B3_ROWS!=='undefined'?B3_ROWS:null),
  tileAt,blocked,investigate,onKey,tickRoll,updateMove,typeDialogue,loadMap,sanMax,gainMythos,finale,
  get ROLL(){return ROLL}, get B(){return B}, get dlg(){return dlgQ}};`;
 w.document.body.appendChild(el);
@@ -39,11 +40,15 @@ function key(k) { a.onKey(k, true); a.onKey(k, false); }
 function adv(max = 30) { for (let i = 0; i < max; i++) { settle(80); if (S.scene === 'dialogue') key('ok'); else return; } }
 
 // ---- 1. map integrity ----
-for (const [n, rows] of [['F1', a.F1_ROWS], ['B1', a.B1_ROWS], ['B2', a.B2_ROWS]]) {
+// B3（Phase B の隠し書庫）は連想版だけに存在する。ある時だけ同じ不変条件で検査する。
+const MAPDEFS = [['F1', a.F1_ROWS], ['B1', a.B1_ROWS], ['B2', a.B2_ROWS]];
+if (a.B3_ROWS) MAPDEFS.push(['B3', a.B3_ROWS]);
+for (const [n, rows] of MAPDEFS) {
   chk(n + ' 行幅が揃っている', rows.every(r => r.length === rows[0].length));
 }
 // every spot must sit next to a walkable tile, on its declared map
 const MAPROWS = { f1: a.F1_ROWS, b1: a.B1_ROWS, b2: a.B2_ROWS };
+if (a.B3_ROWS) MAPROWS.b3 = a.B3_ROWS;
 for (const [id, sp] of Object.entries(a.SPOT)) {
   const rows = MAPROWS[sp.map];
   let pos = null;

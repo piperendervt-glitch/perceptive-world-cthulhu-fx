@@ -23,3 +23,7 @@ stacks-assoc.html text eol=lf
 tools/*.sh       text eol=lf
 tools/*.js       text eol=lf
 tools/*.py       text eol=lf
+
+# vendored three.js（改変せず同梱）。sha256 検証を作業ツリー側の改行変換で
+# 壊さないよう LF 固定。three.module.js は three.core.js を import するため両方が対象。
+render3d/vendor/*.js text eol=lf
